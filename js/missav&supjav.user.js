@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.1.1
+// @version      2.1.2
 // @description  MissAV&SupJav
 // @author       MissAV&SupJav
 // @license      MIT
@@ -1535,7 +1535,18 @@
         } catch (_) {}
     }
 
-    // 发送播放器控制命令
+    // 发送播放器控制命令（广播 + 直接 post 到所有 iframe，提高到达率）
+    function postToAllFrames(message) {
+        broadcastToDescendants(window, message, 0);
+        try {
+            document.querySelectorAll('iframe').forEach((iframe) => {
+                try {
+                    if (iframe.contentWindow) iframe.contentWindow.postMessage(message, '*');
+                } catch (_) {}
+            });
+        } catch (_) {}
+    }
+
     function sendPlayerCommand(cmd) {
         if (!isSupjavHost() || !isTopWindow()) return;
         const payload = {
@@ -1544,9 +1555,9 @@
             id: `${Date.now()}-${++playerCommandSeq}`
         };
         const message = { ns: MSG_NS, type: 'player-cmd', payload };
-        broadcastToDescendants(window, message, 0);
-        [120, 320, 700].forEach(ms => {
-            setTimeout(() => broadcastToDescendants(window, message, 0), ms);
+        postToAllFrames(message);
+        [80, 200, 450, 900, 1600].forEach(ms => {
+            setTimeout(() => postToAllFrames(message), ms);
         });
     }
 
@@ -1905,7 +1916,7 @@
             e.preventDefault();
             e.stopPropagation();
             if (btn.dataset.cmd === 'toggle') {
-                const isPauseIcon = btn.textContent.includes('❚') || btn.dataset.playing === '1';
+                const isPauseIcon = (btn.dataset.playing === '1') || /❚|暂停|pause/i.test(btn.textContent || '');
                 if (isPauseIcon) {
                     sendPlayerCommand({ type: 'pause' });
                     btn.textContent = '▶';
@@ -1926,7 +1937,7 @@
         });
 
         setRateUI(1);
-        sendPlayerCommand({ type: 'rate', value: 1 });
+        setTimeout(() => sendPlayerCommand({ type: 'rate', value: 1 }), 500);
     }
 
     // ======================== 自动搜索 ========================
@@ -3330,6 +3341,65 @@
         applySubtitleStyleToElement();
     }
 
+    // 尝试点击播放器自带的播放/暂停按钮（部分站禁用直接 video.play）
+    function clickPlayerUiControl(wantPlay) {
+        const selectors = wantPlay
+            ? [
+                'button.vjs-big-play-button',
+                '.vjs-big-play-button',
+                'button.plyr__control--overlaid',
+                '.plyr__control--overlaid',
+                '.jw-display-icon-container .jw-icon-display',
+                '.jw-icon-playback',
+                'button[aria-label*="Play" i]',
+                'button[title*="Play" i]',
+                'button[aria-label*="播放"]',
+                'button[title*="播放"]',
+                '.play-button',
+                '.btn-play',
+                '[class*="big-play"]',
+                '[class*="play-btn"]',
+                'div.play'
+            ]
+            : [
+                'button.vjs-play-control.vjs-playing',
+                '.vjs-play-control.vjs-playing',
+                'button.plyr__control[data-plyr="play"][aria-pressed="true"]',
+                '.jw-icon-playback',
+                'button[aria-label*="Pause" i]',
+                'button[title*="Pause" i]',
+                'button[aria-label*="暂停"]',
+                'button[title*="暂停"]',
+                '.btn-pause',
+                '[class*="pause-btn"]'
+            ];
+        for (const sel of selectors) {
+            let el = null;
+            try { el = document.querySelector(sel); } catch (_) { el = null; }
+            if (!el) continue;
+            try {
+                const r = el.getBoundingClientRect?.();
+                if (r && (r.width < 2 || r.height < 2)) continue;
+            } catch (_) {}
+            try {
+                el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+                el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+                el.click();
+                return true;
+            } catch (_) {
+                try { el.click(); return true; } catch (__) {}
+            }
+        }
+        try {
+            const v = findVideoElement();
+            if (v) {
+                v.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                return true;
+            }
+        } catch (_) {}
+        return false;
+    }
+
     function applyPlayerCommandToVideo(video, cmd) {
         if (!(video instanceof HTMLVideoElement) || !cmd) return false;
         try {
@@ -3338,51 +3408,94 @@
                 const next = clamp((video.currentTime || 0) + Number(cmd.delta || 0), 0, dur);
                 const wasPlaying = !video.paused;
                 try { video.pause(); } catch (_) {}
-                video.currentTime = next;
+                try { video.currentTime = next; } catch (_) {}
                 if (wasPlaying) {
-                    video.play().catch(() => {});
+                    const p = video.play();
+                    if (p && typeof p.then === 'function') {
+                        p.catch(() => { clickPlayerUiControl(true); });
+                    }
                 }
                 return true;
             }
             if (cmd.type === 'play') {
+                if (playPauseGuardTimer) {
+                    clearInterval(playPauseGuardTimer);
+                    playPauseGuardTimer = null;
+                }
                 const doPlay = () => {
                     try {
                         const p = video.play();
-                        if (p && typeof p.then === 'function') p.catch(() => {});
-                    } catch (_) {}
+                        if (p && typeof p.then === 'function') {
+                            p.then(() => {
+                                if (video.muted && video.dataset.mvTempMute === '1') {
+                                    try {
+                                        video.muted = false;
+                                        delete video.dataset.mvTempMute;
+                                    } catch (_) {}
+                                }
+                            }).catch(() => {
+                                try {
+                                    if (!video.muted) {
+                                        video.muted = true;
+                                        video.dataset.mvTempMute = '1';
+                                    }
+                                    const p2 = video.play();
+                                    if (p2 && typeof p2.then === 'function') {
+                                        p2.catch(() => { clickPlayerUiControl(true); });
+                                    }
+                                } catch (_) {
+                                    clickPlayerUiControl(true);
+                                }
+                            });
+                        }
+                    } catch (_) {
+                        clickPlayerUiControl(true);
+                    }
                 };
-                doPlay();
-                if (playPauseGuardTimer) clearInterval(playPauseGuardTimer);
+                if (video.paused || video.ended) doPlay();
+                else return true;
+
                 let guardCount = 0;
                 playPauseGuardTimer = setInterval(() => {
-                    if (!document.contains(video) || ++guardCount > 15) {
+                    if (!document.contains(video) || ++guardCount > 20) {
                         clearInterval(playPauseGuardTimer);
                         playPauseGuardTimer = null;
                         return;
                     }
-                    if (video.paused) doPlay();
-                }, 200);
+                    if (video.paused) {
+                        doPlay();
+                        if (guardCount === 3 || guardCount === 8) clickPlayerUiControl(true);
+                    }
+                }, 250);
                 return true;
             }
             if (cmd.type === 'pause') {
-                try { video.pause(); } catch (_) {}
-                if (playPauseGuardTimer) clearInterval(playPauseGuardTimer);
+                if (playPauseGuardTimer) {
+                    clearInterval(playPauseGuardTimer);
+                    playPauseGuardTimer = null;
+                }
+                const doPause = () => {
+                    try { video.pause(); } catch (_) {}
+                    if (!video.paused) clickPlayerUiControl(false);
+                };
+                doPause();
                 let guardCount = 0;
                 playPauseGuardTimer = setInterval(() => {
-                    if (!document.contains(video) || ++guardCount > 12) {
+                    if (!document.contains(video) || ++guardCount > 16) {
                         clearInterval(playPauseGuardTimer);
                         playPauseGuardTimer = null;
                         return;
                     }
                     if (!video.paused) {
-                        try { video.pause(); } catch (_) {}
+                        doPause();
+                        if (guardCount === 3 || guardCount === 8) clickPlayerUiControl(false);
                     }
-                }, 180);
+                }, 200);
                 return true;
             }
             if (cmd.type === 'rate') {
                 const rate = clamp(Number(cmd.value) || 1, 0.25, 3);
-                video.playbackRate = rate;
+                try { video.playbackRate = rate; } catch (_) {}
                 lastRateApplied = rate;
                 if (rateGuardTimer) clearInterval(rateGuardTimer);
                 let guardCount = 0;
@@ -3393,7 +3506,7 @@
                         return;
                     }
                     if (Math.abs(video.playbackRate - rate) > 0.01) {
-                        video.playbackRate = rate;
+                        try { video.playbackRate = rate; } catch (_) {}
                     }
                 }, 180);
                 return true;
@@ -3406,17 +3519,21 @@
         try {
             if (!cmd || !cmd.ts) return;
             const commandId = String(cmd.id || cmd.ts);
-            if (commandId === lastHandledPlayerCommandId) return;
-
             let video = videoElement && document.contains(videoElement) ? videoElement : findVideoElement();
             if (!video) {
-                pendingPlayerCommands.push(cmd);
-                if (pendingPlayerCommands.length > MAX_PENDING_CMDS) {
-                    pendingPlayerCommands.shift();
+                if (cmd.type === 'play') clickPlayerUiControl(true);
+                if (cmd.type === 'pause') clickPlayerUiControl(false);
+                const exists = pendingPlayerCommands.some(c => String(c.id || c.ts) === commandId);
+                if (!exists) {
+                    pendingPlayerCommands.push(cmd);
+                    if (pendingPlayerCommands.length > MAX_PENDING_CMDS) {
+                        pendingPlayerCommands.shift();
+                    }
                 }
                 return;
             }
 
+            if (commandId === lastHandledPlayerCommandId) return;
             lastHandledPlayerCommandId = commandId;
             const ok = applyPlayerCommandToVideo(video, cmd);
             if (!ok) {
