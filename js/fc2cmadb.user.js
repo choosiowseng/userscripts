@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         FC2CMADB 助手
+// @name         FC2CMADB Tools
 // @namespace    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
 // @version      1.2.2
 // @description  FC2CMADB
