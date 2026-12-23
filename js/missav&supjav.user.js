@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.1.2
+// @version      2.1.1
 // @description  MissAV&SupJav
 // @author       MissAV&SupJav
 // @license      MIT
@@ -301,8 +301,6 @@
     let rateGuardTimer = null;
     let playPauseGuardTimer = null;
     let autoPlayDone = false;
-    let userPaused = false; // 用户主动暂停后，忽略自动 play
-    let autoPlayTimers = []; // 选服后延迟 play 的 timer，可取消
     let gotInitialSubtitle = false;
 
     // ======================== 辅助函数 ========================
@@ -1259,31 +1257,6 @@
         videoElement.addEventListener('seeked', updateSubtitle);
         videoElement.addEventListener('play', updateSubtitle);
 
-        // 监听原生暂停/播放：用户点播放器控件时也要尊重意图
-        if (videoElement.dataset.sjUserIntentBound !== '1') {
-            videoElement.dataset.sjUserIntentBound = '1';
-            // 用 dataset 标记脚本主动 pause/play，避免误判用户意图
-            videoElement.addEventListener('pause', () => {
-                if (videoElement.dataset.sjProgPause === '1') {
-                    videoElement.dataset.sjProgPause = '0';
-                    return;
-                }
-                userPaused = true;
-                if (playPauseGuardTimer) {
-                    clearInterval(playPauseGuardTimer);
-                    playPauseGuardTimer = null;
-                }
-            });
-            videoElement.addEventListener('play', () => {
-                if (videoElement.dataset.sjProgPlay === '1') {
-                    videoElement.dataset.sjProgPlay = '0';
-                    return;
-                }
-                // 用户主动点播放
-                userPaused = false;
-            });
-        }
-
         document.removeEventListener('fullscreenchange', handleFullscreenChange);
         document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
         document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -1299,10 +1272,8 @@
 
     function tryAutoPlay(video) {
         if (!(video instanceof HTMLVideoElement)) return;
-        if (userPaused) return;
         if (autoPlayDone && !video.paused) return;
         const attempt = () => {
-            if (userPaused) return;
             if (!document.contains(video)) return;
             if (!video.paused && video.currentTime > 0.05) {
                 autoPlayDone = true;
@@ -1769,15 +1740,9 @@
             if (!serverSelectDone) setTimeout(tick, SERVER_CONFIG.serverRetryInterval);
         };
         tick();
-        // 选服后延迟发播放指令（可被用户暂停取消）
-        autoPlayTimers.forEach(t => clearTimeout(t));
-        autoPlayTimers = [];
+        // 选服后延迟发播放指令
         [600, 1500, 2800, 4500].forEach(ms => {
-            const t = setTimeout(() => {
-                if (userPaused) return;
-                sendPlayerCommand({ type: 'play', source: 'auto' });
-            }, ms);
-            autoPlayTimers.push(t);
+            setTimeout(() => sendPlayerCommand({ type: 'play' }), ms);
         });
     }
 
@@ -1942,16 +1907,12 @@
             if (btn.dataset.cmd === 'toggle') {
                 const isPauseIcon = btn.textContent.includes('❚') || btn.dataset.playing === '1';
                 if (isPauseIcon) {
-                    userPaused = true;
-                    autoPlayTimers.forEach(t => clearTimeout(t));
-                    autoPlayTimers = [];
-                    sendPlayerCommand({ type: 'pause', source: 'user' });
+                    sendPlayerCommand({ type: 'pause' });
                     btn.textContent = '▶';
                     btn.dataset.playing = '0';
                     toast('已暂停');
                 } else {
-                    userPaused = false;
-                    sendPlayerCommand({ type: 'play', source: 'user' });
+                    sendPlayerCommand({ type: 'play' });
                     btn.textContent = '❚❚';
                     btn.dataset.playing = '1';
                     toast('播放中');
@@ -3218,9 +3179,6 @@
         javzimuOcrAutoRetry = 0;
         serverSelectDone = false;
         autoPlayDone = false;
-        userPaused = false;
-        autoPlayTimers.forEach(t => { try { clearTimeout(t); } catch (_) {} });
-        autoPlayTimers = [];
 
         if (videoElement) {
             try { videoElement.removeEventListener('timeupdate', updateSubtitle); } catch (_) {}
@@ -3378,55 +3336,22 @@
             if (cmd.type === 'seek') {
                 const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 1e9;
                 const next = clamp((video.currentTime || 0) + Number(cmd.delta || 0), 0, dur);
-                const wasPlaying = !video.paused && !userPaused;
-                try {
-                    video.dataset.sjProgPause = '1';
-                    video.pause();
-                } catch (_) {}
+                const wasPlaying = !video.paused;
+                try { video.pause(); } catch (_) {}
                 video.currentTime = next;
                 if (wasPlaying) {
-                    try {
-                        video.dataset.sjProgPlay = '1';
-                        video.play().catch(() => {});
-                    } catch (_) {}
+                    video.play().catch(() => {});
                 }
                 return true;
             }
             if (cmd.type === 'play') {
-                // 自动 play 在用户已暂停时忽略；用户主动 play 则清除暂停意图
-                const isUser = cmd.source === 'user';
-                if (!isUser && userPaused) return true;
-                if (isUser) userPaused = false;
                 const doPlay = () => {
-                    if (userPaused) return;
                     try {
-                        video.dataset.sjProgPlay = '1';
                         const p = video.play();
                         if (p && typeof p.then === 'function') p.catch(() => {});
                     } catch (_) {}
                 };
                 doPlay();
-                if (playPauseGuardTimer) clearInterval(playPauseGuardTimer);
-                // 仅用户主动 play 使用较短 force-play guard；自动 play 不再强推
-                if (isUser) {
-                    let guardCount = 0;
-                    playPauseGuardTimer = setInterval(() => {
-                        if (userPaused || !document.contains(video) || ++guardCount > 10) {
-                            clearInterval(playPauseGuardTimer);
-                            playPauseGuardTimer = null;
-                            return;
-                        }
-                        if (video.paused) doPlay();
-                    }, 200);
-                }
-                return true;
-            }
-            if (cmd.type === 'pause') {
-                userPaused = true;
-                try {
-                    video.dataset.sjProgPause = '1';
-                    video.pause();
-                } catch (_) {}
                 if (playPauseGuardTimer) clearInterval(playPauseGuardTimer);
                 let guardCount = 0;
                 playPauseGuardTimer = setInterval(() => {
@@ -3435,10 +3360,24 @@
                         playPauseGuardTimer = null;
                         return;
                     }
+                    if (video.paused) doPlay();
+                }, 200);
+                return true;
+            }
+            if (cmd.type === 'pause') {
+                try { video.pause(); } catch (_) {}
+                if (playPauseGuardTimer) clearInterval(playPauseGuardTimer);
+                let guardCount = 0;
+                playPauseGuardTimer = setInterval(() => {
+                    if (!document.contains(video) || ++guardCount > 12) {
+                        clearInterval(playPauseGuardTimer);
+                        playPauseGuardTimer = null;
+                        return;
+                    }
                     if (!video.paused) {
                         try { video.pause(); } catch (_) {}
                     }
-                }, 150);
+                }, 180);
                 return true;
             }
             if (cmd.type === 'rate') {
