@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
-// @namespace    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/missav&supjav.user.js
+// @namespace    https://cdn.jsdelivr.net/gh/choosiowseng/userscripts/js/missav&supjav.user.js
 // @version      2.1.1
 // @description  MissAV&SupJav
 // @author       MissAV&SupJav
@@ -65,8 +65,8 @@
 // @connect      api-shoulei-ssl.xunlei.com
 // @connect      *
 // @run-at       document-end
-// @downloadURL  https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/missav&supjav.user.js
-// @updateURL    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/missav&supjav.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/choosiowseng/userscripts/js/missav&supjav.user.js
+// @updateURL    https://cdn.jsdelivr.net/gh/choosiowseng/userscripts/js/missav&supjav.user.js
 // ==/UserScript==
 
 (function () {
