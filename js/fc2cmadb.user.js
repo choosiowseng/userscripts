@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         FC2CMADB Tools
-// @namespace    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
+// @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/fc2cmadb.user.js
 // @version      1.2.2
 // @description  FC2CMADB
 // @author       FC2CMADB
@@ -24,8 +24,8 @@
 // @connect      paipancon.com
 // @license      MIT
 // @run-at       document-idle
-// @downloadURL  https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
-// @updateURL    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
+// @downloadURL  https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/fc2cmadb.user.js
+// @updateURL    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/fc2cmadb.user.js
 // ==/UserScript==
 
 (function () {
