@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.4
-// @description  MissAV&SupJav — 跟随滚动：当前句置顶与播放同步
+// @version      2.2.5
+// @description  MissAV&SupJav — 列表跟随严格按时间轴，不提前跳句
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -1579,22 +1579,18 @@
     function syncSubtitleListToTime(mediaTime) {
         if (!isTopWindow() || !subtitles.length) return;
         const t = (Number(mediaTime) || 0) + (Number(subtitleOffset) || 0);
-        let foundIndex = findSubtitleIndexAtTime(t);
+        const foundIndex = findSubtitleIndexAtTime(t);
 
-        // 句间间隙：已过上一句 end 时，直接对准下一句，避免列表一直停在「晚一句」
-        if (foundIndex < 0 && subtitles.length) {
-            for (let i = 0; i < subtitles.length; i++) {
-                if (t < subtitles[i].start) {
-                    foundIndex = i;
-                    break;
-                }
+        // 只在真正命中某句 [start, end] 时切换；句间空隙保持上一句置顶，绝不提前跳到下一句
+        if (foundIndex < 0) {
+            if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
+                scrollSubtitleListToIndex(activeSubtitleIndex, false);
             }
-            if (foundIndex < 0) foundIndex = subtitles.length - 1;
+            return;
         }
 
         const prevIndex = activeSubtitleIndex;
         activeSubtitleIndex = foundIndex;
-        // 换句必刷新；同句也置顶钉住，保证「列表第一句 = 当前播放句」
         if (foundIndex !== prevIndex || subtitleListSelectedIndex < 0) {
             try { updateSubtitleListHighlight(); } catch (_) {}
         }
@@ -1611,17 +1607,17 @@
 
         const mediaTime = videoElement.currentTime || 0;
         const currentTime = mediaTime + subtitleOffset;
-        const prevIndex = activeSubtitleIndex;
         const foundIndex = findSubtitleIndexAtTime(currentTime);
-        activeSubtitleIndex = foundIndex;
+
+        // 画面字幕：严格按时间，间隙清空
         updateSubtitleOverlayText(foundIndex);
 
-        // 播放器帧：向宿主汇报进度，驱动右下角列表跟随
-        try { reportPlaybackProgress(mediaTime); } catch (_) {}
-
-        // 宿主页：换句或跟随模式下刷新列表（当前句置顶）
-        if (isTopWindow() && (foundIndex !== prevIndex || subtitleListSelectedIndex < 0)) {
-            try { updateSubtitleListHighlight(); } catch (_) {}
+        if (isTopWindow()) {
+            // 宿主列表：只在命中时间轴时换句，间隙保持上一句（不提前跳）
+            syncSubtitleListToTime(mediaTime);
+        } else {
+            activeSubtitleIndex = foundIndex;
+            try { reportPlaybackProgress(mediaTime); } catch (_) {}
         }
     }
 
