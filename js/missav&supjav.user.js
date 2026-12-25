@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.11
-// @description  MissAV&SupJav — 点选字幕后恢复自动跟随
+// @version      2.2.12
+// @description  MissAV&SupJav — 修复 SupJav 暂停被强制恢复播放
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -305,6 +305,10 @@
     let playPauseGuardTimer = null;
     let autoPlayDone = false;
     let gotInitialSubtitle = false;
+    // SupJav：用户是否主动暂停（阻止选服/自动播放再次拉起）
+    let supjavUserPaused = false;
+    // 播放器帧内：用户希望暂停
+    let playerUserWantsPaused = false;
 
     // ======================== 辅助函数 ========================
     function hexToRgba(hex, opacity) {
@@ -1589,9 +1593,11 @@
 
     function tryAutoPlay(video) {
         if (!(video instanceof HTMLVideoElement)) return;
+        if (playerUserWantsPaused || supjavUserPaused) return;
         if (autoPlayDone && !video.paused) return;
         const attempt = () => {
             if (!document.contains(video)) return;
+            if (playerUserWantsPaused || supjavUserPaused) return;
             if (!video.paused && video.currentTime > 0.05) {
                 autoPlayDone = true;
                 return;
@@ -2387,6 +2393,15 @@
 
     function sendPlayerCommand(cmd) {
         if (!isSupjavHost() || !isTopWindow()) return;
+        if (cmd && cmd.type === 'pause') {
+            supjavUserPaused = true;
+        } else if (cmd && cmd.type === 'play') {
+            supjavUserPaused = false;
+        }
+        // 用户已暂停时，忽略自动触发的 play（无 force 标记）
+        if (cmd && cmd.type === 'play' && supjavUserPaused && !cmd.force) {
+            return;
+        }
         const payload = {
             ...cmd,
             ts: Date.now(),
@@ -2394,8 +2409,17 @@
         };
         const message = { ns: MSG_NS, type: 'player-cmd', payload };
         postToAllFrames(message);
-        [80, 200, 450, 900, 1600].forEach(ms => {
-            setTimeout(() => postToAllFrames(message), ms);
+        // pause 多补几次确保压过残留的 play；play 少重试，避免盖住后续 pause
+        const retries = (cmd && cmd.type === 'pause')
+            ? [80, 200, 450, 900, 1600]
+            : (cmd && cmd.type === 'play')
+                ? [120, 400]
+                : [80, 200, 450, 900, 1600];
+        retries.forEach(ms => {
+            setTimeout(() => {
+                if (cmd && cmd.type === 'play' && supjavUserPaused && !cmd.force) return;
+                postToAllFrames(message);
+            }, ms);
         });
     }
 
@@ -2633,9 +2657,12 @@
             if (!serverSelectDone) setTimeout(tick, SERVER_CONFIG.serverRetryInterval);
         };
         tick();
-        // 选服后延迟发播放指令
-        [600, 1500, 2800, 4500].forEach(ms => {
-            setTimeout(() => sendPlayerCommand({ type: 'play' }), ms);
+        // 选服后仅尝试有限次自动播放；用户暂停后不再拉起
+        [800, 2000].forEach(ms => {
+            setTimeout(() => {
+                if (supjavUserPaused) return;
+                sendPlayerCommand({ type: 'play' });
+            }, ms);
         });
     }
 
@@ -4311,11 +4338,17 @@
                 return true;
             }
             if (cmd.type === 'play') {
+                // 用户已要求暂停时，忽略后续自动 play
+                if (playerUserWantsPaused && !cmd.force) {
+                    return true;
+                }
+                playerUserWantsPaused = false;
                 if (playPauseGuardTimer) {
                     clearInterval(playPauseGuardTimer);
                     playPauseGuardTimer = null;
                 }
                 const doPlay = () => {
+                    if (playerUserWantsPaused) return;
                     try {
                         const p = video.play();
                         if (p && typeof p.then === 'function') {
@@ -4327,6 +4360,7 @@
                                     } catch (_) {}
                                 }
                             }).catch(() => {
+                                if (playerUserWantsPaused) return;
                                 try {
                                     if (!video.muted) {
                                         video.muted = true;
@@ -4334,35 +4368,39 @@
                                     }
                                     const p2 = video.play();
                                     if (p2 && typeof p2.then === 'function') {
-                                        p2.catch(() => { clickPlayerUiControl(true); });
+                                        p2.catch(() => {
+                                            if (!playerUserWantsPaused) clickPlayerUiControl(true);
+                                        });
                                     }
                                 } catch (_) {
-                                    clickPlayerUiControl(true);
+                                    if (!playerUserWantsPaused) clickPlayerUiControl(true);
                                 }
                             });
                         }
                     } catch (_) {
-                        clickPlayerUiControl(true);
+                        if (!playerUserWantsPaused) clickPlayerUiControl(true);
                     }
                 };
                 if (video.paused || video.ended) doPlay();
                 else return true;
 
+                // 短守卫：仅几次，且用户暂停后立即停止
                 let guardCount = 0;
                 playPauseGuardTimer = setInterval(() => {
-                    if (!document.contains(video) || ++guardCount > 20) {
+                    if (playerUserWantsPaused || !document.contains(video) || ++guardCount > 6) {
                         clearInterval(playPauseGuardTimer);
                         playPauseGuardTimer = null;
                         return;
                     }
                     if (video.paused) {
                         doPlay();
-                        if (guardCount === 3 || guardCount === 8) clickPlayerUiControl(true);
+                        if (guardCount === 2) clickPlayerUiControl(true);
                     }
-                }, 250);
+                }, 300);
                 return true;
             }
             if (cmd.type === 'pause') {
+                playerUserWantsPaused = true;
                 if (playPauseGuardTimer) {
                     clearInterval(playPauseGuardTimer);
                     playPauseGuardTimer = null;
@@ -4372,16 +4410,17 @@
                     if (!video.paused) clickPlayerUiControl(false);
                 };
                 doPause();
+                // 短守卫：压住站点脚本的自动恢复播放
                 let guardCount = 0;
                 playPauseGuardTimer = setInterval(() => {
-                    if (!document.contains(video) || ++guardCount > 16) {
+                    if (!playerUserWantsPaused || !document.contains(video) || ++guardCount > 12) {
                         clearInterval(playPauseGuardTimer);
                         playPauseGuardTimer = null;
                         return;
                     }
                     if (!video.paused) {
                         doPause();
-                        if (guardCount === 3 || guardCount === 8) clickPlayerUiControl(false);
+                        if (guardCount === 2 || guardCount === 5) clickPlayerUiControl(false);
                     }
                 }, 200);
                 return true;
@@ -4425,10 +4464,15 @@
     function handlePlayerCommand(cmd) {
         try {
             if (!cmd || !cmd.ts) return;
+            if (cmd.type === 'pause') playerUserWantsPaused = true;
+            if (cmd.type === 'play' && cmd.force) playerUserWantsPaused = false;
+            // 用户暂停后丢弃自动 play，避免排队稍后又播起来
+            if (cmd.type === 'play' && playerUserWantsPaused && !cmd.force) return;
+
             const commandId = String(cmd.id || cmd.ts);
             let video = videoElement && document.contains(videoElement) ? videoElement : findVideoElement();
             if (!video) {
-                if (cmd.type === 'play') clickPlayerUiControl(true);
+                if (cmd.type === 'play' && !playerUserWantsPaused) clickPlayerUiControl(true);
                 if (cmd.type === 'pause') clickPlayerUiControl(false);
                 const exists = pendingPlayerCommands.some(c => String(c.id || c.ts) === commandId);
                 if (!exists) {
@@ -4460,6 +4504,7 @@
         const list = pendingPlayerCommands.slice();
         pendingPlayerCommands = [];
         for (const cmd of list) {
+            if (cmd.type === 'play' && playerUserWantsPaused && !cmd.force) continue;
             const commandId = String(cmd.id || cmd.ts);
             if (commandId === lastHandledPlayerCommandId) continue;
             lastHandledPlayerCommandId = commandId;
