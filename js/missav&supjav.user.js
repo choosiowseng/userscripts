@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.2
-// @description  MissAV&SupJav — 字幕列表可见条数可设 / 面板透明度默认80%
+// @version      2.2.3
+// @description  MissAV&SupJav — 修复列表可见条数与自动跟随滚动
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -662,11 +662,10 @@
                 background: rgba(124,156,255,0.35);
             }
             #subtitle-list {
-                flex: 1;
-                min-height: 0;
-                /* 高度由 JS 按「可见条数」计算：--sub-list-row-h * listVisibleCount */
-                height: calc(var(--sub-list-row-h, 40px) * var(--sub-list-visible, 5));
-                max-height: min(48vh, 480px);
+                flex: 0 0 auto;
+                /* 高度由 applyListVisibleCount 按可见条数写成 px，默认约 5 行 */
+                height: 200px;
+                max-height: none;
                 overflow-y: auto;
                 overflow-x: hidden;
                 background: rgba(0,0,0,0.35);
@@ -1004,7 +1003,10 @@
         subtitleListBound = false;
         createSubtitleListPanel();
         applyPanelOpacity();
+        applyListVisibleCount();
         renderSubtitleList();
+        bindHostProgressListener();
+        startHostListSync();
 
         const detectedID = getMovieID();
         if (detectedID) {
@@ -1534,8 +1536,57 @@
         }
     }
 
+    function findSubtitleIndexAtTime(t) {
+        if (!subtitles.length) return -1;
+        if (activeSubtitleIndex >= 0 && activeSubtitleIndex < subtitles.length) {
+            const cur = subtitles[activeSubtitleIndex];
+            if (t >= cur.start && t <= cur.end) return activeSubtitleIndex;
+            if (t > cur.end) {
+                for (let i = activeSubtitleIndex + 1; i < subtitles.length; i++) {
+                    if (t >= subtitles[i].start && t <= subtitles[i].end) return i;
+                    if (subtitles[i].start > t) break;
+                }
+            } else if (t < cur.start) {
+                for (let i = activeSubtitleIndex - 1; i >= 0; i--) {
+                    if (t >= subtitles[i].start && t <= subtitles[i].end) return i;
+                    if (subtitles[i].end < t) break;
+                }
+            }
+        }
+        for (let i = 0; i < subtitles.length; i++) {
+            if (t >= subtitles[i].start && t <= subtitles[i].end) return i;
+        }
+        return -1;
+    }
+
+    function updateSubtitleOverlayText(foundIndex) {
+        if (!subtitleElement) return;
+        if (!subtitlesEnabled || foundIndex < 0) {
+            if (subtitleElement.style.display !== 'none') {
+                subtitleElement.textContent = '';
+                subtitleElement.style.display = 'none';
+            }
+            return;
+        }
+        const sub = subtitles[foundIndex];
+        if (subtitleElement.textContent !== sub.text) {
+            subtitleElement.textContent = sub.text;
+            subtitleElement.style.display = 'block';
+        }
+    }
+
+    /** 根据视频时间同步列表高亮/滚动（宿主页列表用） */
+    function syncSubtitleListToTime(mediaTime) {
+        if (!isTopWindow() || !subtitles.length) return;
+        const t = (Number(mediaTime) || 0) + (Number(subtitleOffset) || 0);
+        const foundIndex = findSubtitleIndexAtTime(t);
+        if (foundIndex === activeSubtitleIndex) return;
+        activeSubtitleIndex = foundIndex;
+        try { updateSubtitleListHighlight(); } catch (_) {}
+    }
+
     function updateSubtitle() {
-        if (!videoElement || !subtitlesEnabled || subtitles.length === 0) {
+        if (!videoElement || subtitles.length === 0) {
             if (subtitleElement && subtitleElement.style.display !== 'none') {
                 subtitleElement.textContent = '';
                 subtitleElement.style.display = 'none';
@@ -1543,60 +1594,46 @@
             return;
         }
 
-        const currentTime = videoElement.currentTime + subtitleOffset;
+        const mediaTime = videoElement.currentTime || 0;
+        const currentTime = mediaTime + subtitleOffset;
         const prevIndex = activeSubtitleIndex;
-
-        if (activeSubtitleIndex !== -1 && activeSubtitleIndex < subtitles.length) {
-            const current = subtitles[activeSubtitleIndex];
-            if (currentTime >= current.start && currentTime <= current.end) {
-                return;
-            }
-        }
-
-        let foundIndex = -1;
-
-        if (activeSubtitleIndex !== -1 && activeSubtitleIndex < subtitles.length) {
-            if (currentTime > subtitles[activeSubtitleIndex].end) {
-                for (let i = activeSubtitleIndex + 1; i < subtitles.length; i++) {
-                    if (currentTime >= subtitles[i].start && currentTime <= subtitles[i].end) {
-                        foundIndex = i;
-                        break;
-                    }
-                    if (subtitles[i].start > currentTime) break;
-                }
-            } else if (currentTime < subtitles[activeSubtitleIndex].start) {
-                for (let i = activeSubtitleIndex - 1; i >= 0; i--) {
-                    if (currentTime >= subtitles[i].start && currentTime <= subtitles[i].end) {
-                        foundIndex = i;
-                        break;
-                    }
-                    if (subtitles[i].end < currentTime) break;
-                }
-            }
-        }
-
-        if (foundIndex === -1) {
-            foundIndex = subtitles.findIndex(sub => currentTime >= sub.start && currentTime <= sub.end);
-        }
-
+        const foundIndex = findSubtitleIndexAtTime(currentTime);
         activeSubtitleIndex = foundIndex;
+        updateSubtitleOverlayText(foundIndex);
 
-        if (foundIndex !== -1) {
-            const sub = subtitles[foundIndex];
-            if (subtitleElement.textContent !== sub.text) {
-                subtitleElement.textContent = sub.text;
-                subtitleElement.style.display = 'block';
-            }
-        } else {
-            if (subtitleElement.textContent !== '') {
-                subtitleElement.textContent = '';
-                subtitleElement.style.display = 'none';
-            }
-        }
+        // 播放器帧：向宿主汇报进度，驱动右下角列表跟随
+        try { reportPlaybackProgress(mediaTime); } catch (_) {}
 
-        if (foundIndex !== prevIndex) {
+        // 宿主页：直接更新列表
+        if (isTopWindow() && foundIndex !== prevIndex) {
             try { updateSubtitleListHighlight(); } catch (_) {}
         }
+    }
+
+    let lastProgressPostAt = 0;
+    function reportPlaybackProgress(mediaTime) {
+        if (isTopWindowSafe()) return;
+        const now = Date.now();
+        if (now - lastProgressPostAt < 180) return;
+        lastProgressPostAt = now;
+        const t = typeof mediaTime === 'number' ? mediaTime : (videoElement && videoElement.currentTime) || 0;
+        const msg = {
+            ns: MSG_NS,
+            type: 'playback-progress',
+            payload: {
+                currentTime: t,
+                paused: !!(videoElement && videoElement.paused),
+                playerInstanceId: INSTANCE_ID
+            }
+        };
+        try {
+            if (window.parent && window.parent !== window) window.parent.postMessage(msg, '*');
+        } catch (_) {}
+        try {
+            if (window.top && window.top !== window && window.top !== window.parent) {
+                window.top.postMessage(msg, '*');
+            }
+        } catch (_) {}
     }
 
     function saveSubtitleStyle() {
@@ -1676,17 +1713,27 @@
         subtitleStyle.listVisibleCount = n;
         const listPanel = document.getElementById('subtitle-list-panel');
         const list = document.getElementById('subtitle-list');
+        if (!list) return;
+
+        let rowH = 40;
+        const sample = list.querySelector('.sub-list-item');
+        if (sample) {
+            const h = sample.offsetHeight || sample.getBoundingClientRect().height;
+            if (h > 12) rowH = Math.ceil(h);
+        }
+        // 无样本时用样式估算：padding 14 + 两行字约 30
+        const heightPx = Math.max(80, Math.round(rowH * n));
+        list.style.flex = '0 0 auto';
+        list.style.boxSizing = 'border-box';
+        list.style.height = heightPx + 'px';
+        list.style.minHeight = heightPx + 'px';
+        list.style.maxHeight = heightPx + 'px';
         if (listPanel) {
             listPanel.style.setProperty('--sub-list-visible', String(n));
+            listPanel.style.setProperty('--sub-list-row-h', rowH + 'px');
         }
-        // 用实际行高更准：有条目时测一下
-        if (list) {
-            const sample = list.querySelector('.sub-list-item');
-            if (sample) {
-                const h = sample.getBoundingClientRect().height || 40;
-                if (listPanel) listPanel.style.setProperty('--sub-list-row-h', h + 'px');
-            }
-            list.style.height = `calc(var(--sub-list-row-h, 40px) * ${n})`;
+        if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
+            scrollSubtitleListToIndex(activeSubtitleIndex, false);
         }
     }
 
@@ -1917,19 +1964,26 @@
         const list = document.getElementById('subtitle-list');
         const panel = document.getElementById('subtitle-list-panel');
         if (!list || !panel || panel.classList.contains('minimized') || panel.classList.contains('hidden-empty')) return;
+        if (!Number.isFinite(index) || index < 0) return;
         const item = list.querySelector(`.sub-list-item[data-index="${index}"]`);
         if (!item) return;
+
+        // 用 scrollTop 居中，比 scrollIntoView(nearest) 可靠
+        const target = item.offsetTop - (list.clientHeight / 2) + (item.offsetHeight / 2);
+        const top = Math.max(0, Math.min(target, list.scrollHeight - list.clientHeight));
         try {
-            item.scrollIntoView({
-                block: 'nearest',
-                behavior: smooth ? 'smooth' : 'auto'
-            });
+            if (smooth && typeof list.scrollTo === 'function') {
+                list.scrollTo({ top, behavior: 'smooth' });
+            } else {
+                list.scrollTop = top;
+            }
         } catch (_) {
-            try { item.scrollIntoView(false); } catch (__) {}
+            list.scrollTop = top;
         }
     }
 
     function updateSubtitleListHighlight() {
+        if (!isTopWindow()) return;
         const list = document.getElementById('subtitle-list');
         if (!list || !subtitles.length) return;
 
@@ -2133,10 +2187,47 @@
     let hostIframeObserver = null;
     let hostMessageHandler = null;
 
+    let hostListSyncTimer = null;
+    let hostProgressListenerBound = false;
+
+    function startHostListSync() {
+        if (!isTopWindow() || !isHostPage()) return;
+        if (hostListSyncTimer) return;
+        hostListSyncTimer = setInterval(() => {
+            if (!subtitles.length) return;
+            try {
+                const v =
+                    (typeof missavGetMainVideo === 'function' ? missavGetMainVideo() : null) ||
+                    (videoElement && document.contains(videoElement) ? videoElement : null) ||
+                    findVideoElement();
+                if (v instanceof HTMLVideoElement && Number.isFinite(v.currentTime)) {
+                    syncSubtitleListToTime(v.currentTime);
+                }
+            } catch (_) {}
+        }, 250);
+    }
+
+    function bindHostProgressListener() {
+        if (!isTopWindow() || hostProgressListenerBound) return;
+        hostProgressListenerBound = true;
+        window.addEventListener('message', (e) => {
+            const data = e.data;
+            if (!data || data.ns !== MSG_NS) return;
+            if (data.type === 'playback-progress') {
+                const t = data.payload && data.payload.currentTime;
+                if (typeof t === 'number' && Number.isFinite(t)) {
+                    syncSubtitleListToTime(t);
+                }
+            }
+        });
+    }
+
     function listenPlayerReadyOnHost() {
         if (!isSupjavHost() || !isTopWindow()) return;
         if (hostPlayerBridgeReady) return;
         hostPlayerBridgeReady = true;
+        bindHostProgressListener();
+        startHostListSync();
 
         hostMessageHandler = (e) => {
             const data = e.data;
@@ -2150,6 +2241,13 @@
                 } catch (_) {}
                 if (originalSubtitleText || subtitles.length > 0) {
                     publishSubtitleToPlayers({ force: true });
+                }
+                return;
+            }
+            if (data.type === 'playback-progress') {
+                const t = data.payload && data.payload.currentTime;
+                if (typeof t === 'number' && Number.isFinite(t)) {
+                    syncSubtitleListToTime(t);
                 }
             }
         };
@@ -2194,7 +2292,7 @@
                         } catch (_) {}
                     });
                 } catch (_) {}
-            } else if (data.type === 'player-ready') {
+            } else if (data.type === 'player-ready' || data.type === 'playback-progress') {
                 if (e.source === window) return;
                 try {
                     if (window.parent && window.parent !== window) {
@@ -3751,6 +3849,10 @@
         subtitleListSelectedIndex = -1;
         subtitleListFilter = '';
         subtitleListBound = false;
+        if (hostListSyncTimer) {
+            try { clearInterval(hostListSyncTimer); } catch (_) {}
+            hostListSyncTimer = null;
+        }
         searchCache = { keyword: '', source: '', results: [] };
         try { sessionStorage.removeItem(searchCacheStorageKey()); } catch (_) {}
         searchRequestId++;
