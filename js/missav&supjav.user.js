@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.12
-// @description  MissAV&SupJav — 修复 SupJav 暂停被强制恢复播放
+// @version      2.2.15
+// @description  MissAV&SupJav — 提示放在播放器与快进栏之间
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -446,26 +446,52 @@
         el.style.color = statusColors[type] || '#aaa';
     }
 
+    function positionToastWrap(wrap) {
+        if (!wrap) return;
+        // 优先贴在快进快退栏上方（播放器与控制栏之间）
+        const bar = document.getElementById('sj-seek-bar') || document.getElementById('mv-seek-bar');
+        if (bar && bar.getBoundingClientRect) {
+            const r = bar.getBoundingClientRect();
+            if (r.width > 40 && r.top > 20) {
+                const left = r.left + r.width / 2;
+                const top = Math.max(8, r.top - 6);
+                wrap.style.left = left + 'px';
+                wrap.style.top = top + 'px';
+                wrap.style.right = 'auto';
+                wrap.style.bottom = 'auto';
+                wrap.style.transform = 'translate(-50%, -100%)';
+                return;
+            }
+        }
+        // 找不到控制栏时：屏幕水平居中、偏上
+        wrap.style.left = '50%';
+        wrap.style.top = '18%';
+        wrap.style.right = 'auto';
+        wrap.style.bottom = 'auto';
+        wrap.style.transform = 'translate(-50%, 0)';
+    }
+
     function toast(message) {
         if (!isHostPage()) return;
         let wrap = document.querySelector('.sj-toast-wrap');
         if (!wrap) {
             wrap = document.createElement('div');
             wrap.className = 'sj-toast-wrap';
-            wrap.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;display:flex;flex-direction:column;gap:10px;pointer-events:none;';
+            wrap.style.cssText = 'position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;';
             document.body.appendChild(wrap);
         }
+        positionToastWrap(wrap);
         const el = document.createElement('div');
         el.className = 'sj-toast';
-        el.style.cssText = 'min-width:200px;max-width:360px;padding:13px 16px;border-radius:16px;background:rgba(13,17,24,.92);border:1px solid rgba(255,255,255,.12);color:#fff;font-size:13px;';
+        el.style.cssText = 'max-width:min(280px,80vw);padding:6px 12px;border-radius:8px;background:rgba(13,17,24,.88);border:1px solid rgba(255,255,255,.1);color:#eee;font-size:12px;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.25);';
         el.textContent = message;
         wrap.appendChild(el);
         setTimeout(() => {
             el.style.opacity = '0';
-            el.style.transform = 'translateY(8px)';
-            el.style.transition = '.18s ease';
-            setTimeout(() => el.remove(), 220);
-        }, 2600);
+            el.style.transform = 'translateY(-4px)';
+            el.style.transition = '.15s ease';
+            setTimeout(() => el.remove(), 180);
+        }, 1800);
     }
 
     // ======================== 宿主页样式（仅顶层） ========================
@@ -851,10 +877,20 @@
             #sj-seek-bar .sj-rate-item:hover, #mv-seek-bar .sj-rate-item:hover { background: rgba(255,255,255,0.08); }
             #sj-seek-bar .sj-rate-item.active, #mv-seek-bar .sj-rate-item.active { background: rgba(90, 110, 200, 0.55); }
 
-            .sj-toast-wrap { position: fixed; right: 20px; bottom: 20px; z-index: 2147483647; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+            .sj-toast-wrap {
+                position: fixed;
+                z-index: 2147483647;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 6px;
+                pointer-events: none;
+            }
             .sj-toast {
-                min-width: 200px; max-width: 360px; padding: 13px 16px; border-radius: 16px;
-                background: rgba(13,17,24,.92); border: 1px solid rgba(255,255,255,.12); color: #fff; font-size: 13px;
+                max-width: min(280px, 80vw); padding: 6px 12px; border-radius: 8px;
+                background: rgba(13,17,24,.88); border: 1px solid rgba(255,255,255,.1);
+                color: #eee; font-size: 12px; line-height: 1.35;
+                box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
             }
 
             /* MissAV Ultimate Pro 去广告 */
@@ -4464,10 +4500,12 @@
     function handlePlayerCommand(cmd) {
         try {
             if (!cmd || !cmd.ts) return;
-            if (cmd.type === 'pause') playerUserWantsPaused = true;
-            if (cmd.type === 'play' && cmd.force) playerUserWantsPaused = false;
-            // 用户暂停后丢弃自动 play，避免排队稍后又播起来
-            if (cmd.type === 'play' && playerUserWantsPaused && !cmd.force) return;
+            if (cmd.type === 'pause') {
+                playerUserWantsPaused = true;
+            } else if (cmd.type === 'play') {
+                // 收到明确的 play 指令即恢复（宿主已过滤自动 play）
+                playerUserWantsPaused = false;
+            }
 
             const commandId = String(cmd.id || cmd.ts);
             let video = videoElement && document.contains(videoElement) ? videoElement : findVideoElement();
