@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.10
-// @description  MissAV&SupJav — 延迟焦点不着色
+// @version      2.2.11
+// @description  MissAV&SupJav — 点选字幕后恢复自动跟随
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -1924,7 +1924,7 @@
                 <div id="subtitle-list">
                     <div class="sub-list-empty">加载字幕后显示</div>
                 </div>
-                <div class="sub-list-hint">黄=正在播放 · 蓝=已点选 · 点选/滚动会暂停跟随</div>
+                <div class="sub-list-hint">黄=正在播放 · 蓝=已点选 · 手动滚动暂停跟随，点「跟随中」恢复</div>
             </div>
         `;
         document.body.appendChild(panel);
@@ -2011,10 +2011,7 @@
             if (!item) return;
             const idx = parseInt(item.dataset.index, 10);
             if (!Number.isFinite(idx) || idx < 0 || idx >= subtitles.length) return;
-            // 点选：暂停跟随并冻结在该句，不再自动跟回去
-            subtitleListFrozenIndex = idx;
-            subtitleListSelectedIndex = idx;
-            setListFollowEnabled(false, true);
+            // 点选跳转后恢复跟随，继续按延迟自动滚动
             seekToSubtitleIndex(idx);
         });
 
@@ -2258,14 +2255,20 @@
         // 要让「当前显示时间」落在字幕 start，需要 currentTime = start - offset
         const target = Math.max(0, (Number(sub.start) || 0) - (Number(subtitleOffset) || 0));
         subtitleListSelectedIndex = index;
-        subtitleListFrozenIndex = index;
-        subtitleListFollowEnabled = false;
+        subtitleListFrozenIndex = -1;
+        subtitleListFollowEnabled = true;
         updateListFollowBtn();
         activeSubtitleIndex = index;
 
         seekVideoToTime(target);
+        // 忽略程序滚动，避免刚跳转就被 scroll 事件再次暂停跟随
+        subtitleListIgnoreScrollEvent = true;
         updateSubtitleListHighlight();
-        scrollSubtitleListToIndex(index, true);
+        scrollSubtitleListToIndex(getListFollowIndex() >= 0 ? getListFollowIndex() : index, true);
+        clearTimeout(seekToSubtitleIndex._followT);
+        seekToSubtitleIndex._followT = setTimeout(() => {
+            subtitleListIgnoreScrollEvent = false;
+        }, 400);
 
         // 同步画面字幕
         if (subtitleElement && subtitlesEnabled) {
@@ -2274,7 +2277,7 @@
         }
 
         const preview = String(sub.text || '').replace(/\s+/g, ' ').trim().slice(0, 36);
-        toast(`跳转 ${formatSubTime(sub.start)}${preview ? ' · ' + preview : ''} · 已暂停跟随`);
+        toast(`跳转 ${formatSubTime(sub.start)}${preview ? ' · ' + preview : ''}`);
         showStatus('subtitle-status', `已跳转到第 ${index + 1} 条 · ${formatSubTime(sub.start)}`, 'success');
     }
 
