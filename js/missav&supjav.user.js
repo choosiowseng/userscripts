@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.15
-// @description  MissAV&SupJav — 提示放在播放器与快进栏之间
+// @version      2.2.23
+// @description  MissAV&SupJav — 左下拖动手柄缩小
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -499,12 +499,13 @@
         GM_addStyle(`
             #subtitle-loader-panel {
                 position: fixed;
-                top: 12px;
+                /* 避开 MissAV 顶部搜索/菜单栏（约 56–72px） */
+                top: 72px;
                 right: 12px;
                 background: rgba(0, 0, 0, 0.9);
                 padding: 12px;
                 border-radius: 10px;
-                z-index: 99999;
+                z-index: 2147483646;
                 color: white;
                 font-family: Arial, sans-serif;
                 box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
@@ -517,14 +518,25 @@
                 overflow: hidden;
                 backdrop-filter: blur(10px);
                 box-sizing: border-box;
+                pointer-events: auto;
             }
-            #subtitle-loader-panel h3 {
+            #subtitle-loader-panel h3,
+            #subtitle-loader-header {
                 margin: 0 0 8px 0;
                 font-size: 16px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 flex-shrink: 0;
+                cursor: move;
+                user-select: none;
+                -webkit-user-select: none;
+                pointer-events: auto;
+                gap: 8px;
+            }
+            #subtitle-loader-header .loader-title {
+                flex: 1;
+                font-weight: bold;
             }
             #subtitle-loader-panel .panel-content {
                 flex: 1 1 auto;
@@ -573,11 +585,25 @@
             #subtitle-toggle-btn { background: #2196F3; color: white; padding: 5px 10px; font-size: 12px; }
             #subtitle-toggle-btn:hover { background: #0b7dda; }
             #subtitle-minimize-btn {
-                background: none; border: none; color: white; font-size: 20px;
-                cursor: pointer; padding: 0; width: 25px; height: 25px;
+                background: none !important; border: none !important; color: white !important;
+                font-size: 20px !important; font-weight: bold !important;
+                cursor: pointer !important; padding: 0 !important; margin: 0 !important;
+                width: 28px !important; height: 28px !important; line-height: 28px !important;
+                pointer-events: auto !important; flex-shrink: 0;
             }
-            #subtitle-loader-panel.minimized { min-width: auto; }
-            #subtitle-loader-panel.minimized .panel-content { display: none; }
+            #subtitle-loader-panel.minimized {
+                min-width: auto;
+                max-height: none;
+                width: auto;
+                padding: 8px 10px;
+            }
+            #subtitle-loader-panel.minimized .panel-content {
+                display: none !important;
+                height: 0 !important;
+                overflow: hidden !important;
+            }
+            #subtitle-loader-panel.minimized h3,
+            #subtitle-loader-panel.minimized #subtitle-loader-header { margin: 0; }
             .subtitle-overlay {
                 position: absolute;
                 bottom: 60px;
@@ -963,19 +989,178 @@
     }
 
     // ======================== 字幕面板 ========================
+    /**
+     * 右上角面板拖动/收缩 —— 完全仿照右下角列表面板的绑定方式。
+     * 每次调用都会 clone 按钮/标题以清掉失效监听，再重新绑定。
+     */
+    function bindControlPanelChrome(panel) {
+        if (!panel) panel = document.getElementById('subtitle-loader-panel');
+        if (!panel || !document.contains(panel)) return;
+
+        panel.style.setProperty('position', 'fixed', 'important');
+        panel.style.setProperty('z-index', '2147483646', 'important');
+        panel.style.setProperty('pointer-events', 'auto', 'important');
+        // 若仍贴在很靠上的位置，自动下移避开站点顶栏
+        try {
+            const topPx = parseFloat(panel.style.top) || panel.getBoundingClientRect().top;
+            if (!panel.style.left && topPx < 56) {
+                panel.style.setProperty('top', '72px', 'important');
+            }
+        } catch (_) {}
+
+        // 确保 header 结构存在
+        let header = panel.querySelector('#subtitle-loader-header');
+        if (!header) {
+            const oldH3 = panel.querySelector('h3');
+            header = document.createElement('div');
+            header.id = 'subtitle-loader-header';
+            header.innerHTML =
+                '<span class="loader-title">🎬 字幕</span>' +
+                '<button type="button" id="subtitle-minimize-btn" title="最小化">−</button>';
+            if (oldH3) oldH3.replaceWith(header);
+            else panel.insertBefore(header, panel.firstChild);
+        }
+
+        // 重建 header，清掉所有旧监听
+        const freshHeader = document.createElement('div');
+        freshHeader.id = 'subtitle-loader-header';
+        freshHeader.innerHTML =
+            '<span class="loader-title">🎬 字幕</span>' +
+            '<button type="button" id="subtitle-minimize-btn" title="最小化">−</button>';
+        header.replaceWith(freshHeader);
+        header = freshHeader;
+        header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;' +
+            'cursor:move;user-select:none;-webkit-user-select:none;pointer-events:auto;margin:0 0 8px 0;flex-shrink:0;';
+
+        const minBtn = header.querySelector('#subtitle-minimize-btn');
+        minBtn.style.cssText = 'pointer-events:auto!important;cursor:pointer;z-index:10;position:relative;' +
+            'background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;' +
+            'font-size:18px;font-weight:bold;width:30px;height:30px;line-height:28px;padding:0;' +
+            'margin:0;border-radius:6px;flex-shrink:0;';
+        minBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleMinimize();
+        });
+
+        const startPanelDrag = (e) => {
+            if (e.button !== 0) return;
+            if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a, #subtitle-minimize-btn')) return;
+            const rect = panel.getBoundingClientRect();
+            panel._mvDrag = {
+                startX: e.clientX,
+                startY: e.clientY,
+                initLeft: rect.left,
+                initTop: rect.top
+            };
+            panel.style.setProperty('right', 'auto', 'important');
+            panel.style.setProperty('bottom', 'auto', 'important');
+            panel.style.setProperty('left', rect.left + 'px', 'important');
+            panel.style.setProperty('top', rect.top + 'px', 'important');
+            e.preventDefault();
+        };
+        header.addEventListener('mousedown', startPanelDrag);
+
+        // 左下角拖动手柄（顶栏被盖住时仍可拖）
+        let grip = panel.querySelector('#subtitle-loader-drag-grip');
+        if (!grip) {
+            grip = document.createElement('div');
+            grip.id = 'subtitle-loader-drag-grip';
+            panel.appendChild(grip);
+        }
+        grip.title = '拖动面板';
+        grip.style.cssText = [
+            'position:absolute',
+            'left:2px',
+            'bottom:2px',
+            'width:12px',
+            'height:12px',
+            'border-radius:3px',
+            'cursor:move',
+            'z-index:20',
+            'pointer-events:auto',
+            'background:rgba(255,255,255,.12)',
+            'border:1px solid rgba(255,255,255,.18)',
+            'display:flex',
+            'align-items:center',
+            'justify-content:center',
+            'font-size:8px',
+            'line-height:1',
+            'color:rgba(255,255,255,.7)',
+            'user-select:none',
+            'opacity:0.75'
+        ].join(';');
+        grip.textContent = '⋮';
+        grip.onmousedown = startPanelDrag;
+
+        if (!panel._mvDragDocBound) {
+            panel._mvDragDocBound = true;
+            document.addEventListener('mousemove', (e) => {
+                const d = panel._mvDrag;
+                if (!d) return;
+                const nx = d.initLeft + (e.clientX - d.startX);
+                const ny = d.initTop + (e.clientY - d.startY);
+                panel.style.setProperty('left', Math.max(0, Math.min(window.innerWidth - 80, nx)) + 'px', 'important');
+                panel.style.setProperty('top', Math.max(0, Math.min(window.innerHeight - 40, ny)) + 'px', 'important');
+            });
+            document.addEventListener('mouseup', () => { panel._mvDrag = null; });
+        }
+
+        // 面板需要 relative，左下角手柄才能贴边
+        if (getComputedStyle(panel).position === 'fixed') {
+            /* fixed 下 absolute 相对面板即可 */
+        }
+        panel.style.setProperty('position', 'fixed', 'important');
+
+        applyMinimizedState(panel, !!(subtitleStyle && subtitleStyle.minimized));
+    }
+
+    function applyMinimizedState(panel, isMinimized) {
+        if (!panel) return;
+        const content = panel.querySelector('.panel-content');
+        const btn = panel.querySelector('#subtitle-minimize-btn');
+        if (isMinimized) {
+            panel.classList.add('minimized');
+            if (content) {
+                content.style.setProperty('display', 'none', 'important');
+                content.style.setProperty('height', '0', 'important');
+                content.style.setProperty('overflow', 'hidden', 'important');
+            }
+            panel.style.setProperty('max-height', 'none', 'important');
+            if (btn) {
+                btn.textContent = '+';
+                btn.title = '展开';
+            }
+        } else {
+            panel.classList.remove('minimized');
+            if (content) {
+                content.style.removeProperty('display');
+                content.style.removeProperty('height');
+                content.style.removeProperty('overflow');
+            }
+            panel.style.removeProperty('max-height');
+            if (btn) {
+                btn.textContent = '−';
+                btn.title = '最小化';
+            }
+        }
+    }
+
     function createControlPanel() {
-        if (document.getElementById('subtitle-loader-panel')) {
-            console.log('字幕加载器面板已存在，跳过创建');
+        let panel = document.getElementById('subtitle-loader-panel');
+        if (panel) {
+            // 已存在时仍确保拖动/收缩可用（SPA 重入或中途绑定失败）
+            bindControlPanelChrome(panel);
             return;
         }
 
-        const panel = document.createElement('div');
+        panel = document.createElement('div');
         panel.id = 'subtitle-loader-panel';
         panel.innerHTML = `
-            <h3>
-                🎬 字幕
-                <button id="subtitle-minimize-btn" title="最小化">−</button>
-            </h3>
+            <div id="subtitle-loader-header">
+                <span class="loader-title">🎬 字幕</span>
+                <button type="button" id="subtitle-minimize-btn" title="最小化">−</button>
+            </div>
             <div class="panel-content">
                 <div style="display: flex; gap: 5px; margin-bottom: 8px; align-items: stretch;">
                     <select id="subtitle-source" style="padding: 0 8px; background: #333; color: #aaa; border: none; border-radius: 4px; font-size: 11px; height: 32px; -webkit-appearance: none; appearance: none;">
@@ -1096,7 +1281,13 @@
             </div>
         `;
         document.body.appendChild(panel);
+        // 默认避开站点顶栏（搜索/菜单）
+        panel.style.setProperty('top', '72px', 'important');
+        panel.style.setProperty('right', '12px', 'important');
+        panel.style.setProperty('z-index', '2147483646', 'important');
         console.log('字幕加载器面板已创建');
+        // 立即绑定拖动/收缩，避免后续逻辑抛错导致不可用
+        bindControlPanelChrome(panel);
 
         loadSubtitleStyle();
         applySubtitleStyle();
@@ -1130,11 +1321,10 @@
             }, 300);
         }
 
-        // 事件绑定
+        // 事件绑定（收缩/拖动已在 append 后绑定）
         document.getElementById('subtitle-load-btn').addEventListener('click', loadSubtitle);
         document.getElementById('subtitle-clear-btn').addEventListener('click', clearSubtitle);
         document.getElementById('subtitle-toggle-btn').addEventListener('click', toggleSubtitle);
-        document.getElementById('subtitle-minimize-btn').addEventListener('click', toggleMinimize);
         document.getElementById('subtitle-local-btn').addEventListener('click', () => {
             document.getElementById('subtitle-file-input').click();
         });
@@ -1276,41 +1466,8 @@
             if (e.key === 'Enter') loadSubtitle();
         });
 
-        // 拖拽
-        const header = panel.querySelector('h3');
-        header.style.cursor = 'move';
-        header.style.userSelect = 'none';
-        let isDragging = false;
-        let startX, startY, initialLeft, initialTop;
-
-        header.addEventListener('mousedown', (e) => {
-            if (e.target.id === 'subtitle-minimize-btn') return;
-            isDragging = true;
-            startX = e.clientX;
-            startY = e.clientY;
-            const rect = panel.getBoundingClientRect();
-            initialLeft = rect.left;
-            initialTop = rect.top;
-            panel.style.right = 'auto';
-            panel.style.bottom = 'auto';
-            panel.style.left = initialLeft + 'px';
-            panel.style.top = initialTop + 'px';
-            document.addEventListener('mousemove', onMouseMove);
-            document.addEventListener('mouseup', onMouseUp);
-        });
-
-        function onMouseMove(e) {
-            if (!isDragging) return;
-            const dx = e.clientX - startX;
-            const dy = e.clientY - startY;
-            panel.style.left = (initialLeft + dx) + 'px';
-            panel.style.top = (initialTop + dy) + 'px';
-        }
-        function onMouseUp() {
-            isDragging = false;
-            document.removeEventListener('mousemove', onMouseMove);
-            document.removeEventListener('mouseup', onMouseUp);
-        }
+        // 再确保一次拖动/收缩（幂等）
+        bindControlPanelChrome(panel);
     }
 
     function bindInput(id, styleKey, extraAction = null) {
@@ -1342,11 +1499,12 @@
 
     function toggleMinimize() {
         const panel = document.getElementById('subtitle-loader-panel');
-        const btn = document.getElementById('subtitle-minimize-btn');
-        const isMinimized = panel.classList.toggle('minimized');
-        btn.textContent = isMinimized ? '+' : '−';
-        subtitleStyle.minimized = isMinimized;
-        saveSubtitleStyle();
+        if (!panel) return;
+        const next = !panel.classList.contains('minimized');
+        subtitleStyle.minimized = next;
+        applyMinimizedState(panel, next);
+        try { saveSubtitleStyle(); } catch (_) {}
+        try { toast(next ? '面板已收缩' : '面板已展开'); } catch (_) {}
     }
 
     function handleLocalFile(e) {
@@ -1830,16 +1988,7 @@
         if (listDelayDisp) listDelayDisp.textContent = String(listDelayVal);
 
         const panel = document.getElementById('subtitle-loader-panel');
-        const minBtn = document.getElementById('subtitle-minimize-btn');
-        if (panel && minBtn) {
-            if (subtitleStyle.minimized) {
-                panel.classList.add('minimized');
-                minBtn.textContent = '+';
-            } else {
-                panel.classList.remove('minimized');
-                minBtn.textContent = '−';
-            }
-        }
+        if (panel) applyMinimizedState(panel, !!subtitleStyle.minimized);
         applySubtitleStyleToElement();
         applyPanelOpacity();
         applyListVisibleCount();
@@ -4193,6 +4342,8 @@
 
         const existing = document.getElementById('subtitle-loader-panel');
         if (existing && lastHostHref && lastHostHref === getPageKey()) {
+            // 同页复入时仍确保拖动/收缩可用
+            bindControlPanelChrome(existing);
             return;
         }
 
@@ -4745,6 +4896,11 @@
             missavOpenVideoInNewTab();
             if (isVideoPage()) missavBootEnhancements();
         }
+        // 再补一次，防止首屏时序问题
+        setTimeout(() => {
+            const p = document.getElementById('subtitle-loader-panel');
+            if (p) bindControlPanelChrome(p);
+        }, 800);
     }, 1000);
 
 })();
