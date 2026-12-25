@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FC2CMADB Tools
-// @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/fc2cmadb.user.js
-// @version      1.2.2
+// @namespace    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
+// @version      1.3.0
 // @description  FC2CMADB
 // @author       FC2CMADB
 // @icon         https://fc2cmadb.com/favicon.ico
@@ -22,10 +22,11 @@
 // @connect      sukebei.nyaa.si
 // @connect      baihuse.com
 // @connect      paipancon.com
+// @connect      shavedjav.com
 // @license      MIT
 // @run-at       document-idle
-// @downloadURL  https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/fc2cmadb.user.js
-// @updateURL    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/fc2cmadb.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
+// @updateURL    https://cdn.jsdelivr.net/gh/choosiowseng/Userscripts/js/fc2cmadb.user.js
 // ==/UserScript==
 
 (function () {
@@ -40,17 +41,33 @@
     const isSupjav = host === 'supjav.com' || host.endsWith('.supjav.com');
 
     const STORAGE_KEY_BAIHUSE = 'fc2_enable_baihuse_cover';
+    const STORAGE_KEY_COVER_DOMAIN = 'fc2_cover_domain';
+
+    // 同一站点的三个域名，可手动切换以应对无法访问
+    const COVER_DOMAINS = ['baihuse.com', 'paipancon.com', 'shavedjav.com'];
+    const COVER_DOMAIN_REGEX = /baihuse\.com|paipancon\.com|shavedjav\.com/;
 
     // 内存态，避免反复读存储导致抖动
     let baihuseEnabled = false;
+    let coverDomain = COVER_DOMAINS[0];
+
     try {
         if (typeof GM_getValue !== 'undefined') {
             baihuseEnabled = !!GM_getValue(STORAGE_KEY_BAIHUSE, false);
+            const savedDomain = GM_getValue(STORAGE_KEY_COVER_DOMAIN, COVER_DOMAINS[0]);
+            if (COVER_DOMAINS.includes(savedDomain)) {
+                coverDomain = savedDomain;
+            }
         } else {
             baihuseEnabled = localStorage.getItem(STORAGE_KEY_BAIHUSE) === '1';
+            const savedDomain = localStorage.getItem(STORAGE_KEY_COVER_DOMAIN);
+            if (savedDomain && COVER_DOMAINS.includes(savedDomain)) {
+                coverDomain = savedDomain;
+            }
         }
     } catch (e) {
         baihuseEnabled = false;
+        coverDomain = COVER_DOMAINS[0];
     }
 
     function getBaihuseEnabled() {
@@ -67,6 +84,30 @@
         try {
             localStorage.setItem(STORAGE_KEY_BAIHUSE, baihuseEnabled ? '1' : '0');
         } catch (e) {}
+    }
+
+    function getCoverDomain() {
+        return coverDomain;
+    }
+
+    function setCoverDomain(domain) {
+        if (!COVER_DOMAINS.includes(domain)) return;
+        coverDomain = domain;
+        try {
+            if (typeof GM_setValue !== 'undefined') {
+                GM_setValue(STORAGE_KEY_COVER_DOMAIN, coverDomain);
+            }
+        } catch (e) {}
+        try {
+            localStorage.setItem(STORAGE_KEY_COVER_DOMAIN, coverDomain);
+        } catch (e) {}
+    }
+
+    function cycleCoverDomain() {
+        const idx = COVER_DOMAINS.indexOf(coverDomain);
+        const next = COVER_DOMAINS[(idx + 1) % COVER_DOMAINS.length];
+        setCoverDomain(next);
+        return next;
     }
 
     function extractPureNumber(str) {
@@ -98,28 +139,33 @@
     }
 
     // 与 Enhanced 版一致：编号左补零到 7 位
-    // 合并前 Enhanced 失败回退链：Fourhoi → Paipancon → 站点原图
-    // 现改为：Baihuse → Paipancon → 站点原图
-    function baihuseCoverUrl(code) {
+    // 统一使用当前选中的 coverDomain 生成封面 URL
+    function coverUrlForDomain(code, domain) {
         const id = String(code).replace(/^0+/, '') || code;
         const padded = id.padStart(7, '0');
-        return `https://baihuse.com/fc2daily/data/FC2-PPV-${padded}/cover.jpg`;
+        return `https://${domain}/fc2daily/data/FC2-PPV-${padded}/cover.jpg`;
     }
 
-    function paipanconCoverUrl(code) {
-        const id = String(code).replace(/^0+/, '') || code;
-        const padded = id.padStart(7, '0');
-        return `https://paipancon.com/fc2daily/data/FC2-PPV-${padded}/cover.jpg`;
+    function primaryCoverUrl(code) {
+        return coverUrlForDomain(code, getCoverDomain());
+    }
+
+    // 回退顺序：当前域名优先，再依次尝试其余两个
+    function coverFallbackChain(code) {
+        const primary = getCoverDomain();
+        const others = COVER_DOMAINS.filter(d => d !== primary);
+        return [primary, ...others].map(d => coverUrlForDomain(code, d));
     }
 
     /**
-     * 替换封面：Baihuse → Paipancon → 原图
+     * 替换封面：当前域名 → 其余域名 → 原图
      * 用 dataset 标记避免重复处理与 observer 循环
      */
     function applyBaihuseCover(img, code) {
         if (!img || !code) return;
-        // 已按当前开关状态处理过同一番号则跳过
-        if (img.dataset.fc2CoverState === `on:${code}`) return;
+        // 已按当前开关+域名状态处理过同一番号则跳过
+        const stateKey = `on:${code}:${getCoverDomain()}`;
+        if (img.dataset.fc2CoverState === stateKey) return;
 
         const originalSrc =
             img.dataset.fc2OriginalSrc ||
@@ -130,27 +176,30 @@
             img.src ||
             '';
 
-        if (!img.dataset.fc2OriginalSrc && originalSrc && !/baihuse\.com|paipancon\.com/.test(originalSrc)) {
+        if (!img.dataset.fc2OriginalSrc && originalSrc && !COVER_DOMAIN_REGEX.test(originalSrc)) {
             img.dataset.fc2OriginalSrc = originalSrc;
         }
 
-        img.dataset.fc2CoverState = `on:${code}`;
+        img.dataset.fc2CoverState = stateKey;
 
-        const primary = baihuseCoverUrl(code);
-        const fallback = paipanconCoverUrl(code);
+        const chain = coverFallbackChain(code);
         const restore = img.dataset.fc2OriginalSrc || '';
 
-        // 已是目标地址则不再改
-        if (img.src === primary || img.src === fallback) return;
+        // 已是链中任一地址则不再改
+        if (chain.includes(img.src)) return;
 
-        const trySet = (url, next) => {
-            if (!url) {
-                if (next) next();
+        let idx = 0;
+        const tryNext = () => {
+            if (idx >= chain.length) {
+                if (restore && img.src !== restore) {
+                    img.src = restore;
+                }
                 return;
             }
+            const url = chain[idx++];
             const onError = () => {
                 img.removeEventListener('error', onError);
-                if (next) next();
+                tryNext();
             };
             img.addEventListener('error', onError, { once: true });
             img.removeAttribute('data-src');
@@ -161,13 +210,7 @@
             }
         };
 
-        trySet(primary, () => {
-            trySet(fallback, () => {
-                if (restore && img.src !== restore) {
-                    img.src = restore;
-                }
-            });
-        });
+        tryNext();
     }
 
     function restoreOriginalCover(img) {
@@ -237,6 +280,10 @@
         }
         .fc2-float-btn-baihuse.is-off {
             opacity: 0.75;
+        }
+        .fc2-float-btn-domain {
+            color: #fcd34d;
+            border-color: rgba(252, 211, 77, 0.3);
         }
         .fc2-float-btn i { font-size: 14px; }
         .fc2-float-code {
@@ -455,6 +502,7 @@
 
         // 开关 UI：只在状态变化时更新，避免闪烁
         let lastToggleRenderedState = null;
+        let lastDomainRendered = null;
 
         function ensureBaihuseToggle() {
             let container = document.getElementById('fc2-float-tools');
@@ -464,40 +512,84 @@
                 document.body.appendChild(container);
             }
 
+            // --- 高清封面开关 ---
             let btn = document.getElementById('fc2-baihuse-toggle');
             if (!btn) {
                 btn = document.createElement('button');
                 btn.id = 'fc2-baihuse-toggle';
                 btn.type = 'button';
                 btn.className = 'fc2-float-btn fc2-float-btn-baihuse';
-                btn.title = '自动补全 Baihuse 高清封面（点击开关）';
+                btn.title = '自动补全高清封面（点击开关）';
                 container.appendChild(btn);
 
                 btn.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     setBaihuseEnabled(!getBaihuseEnabled());
-                    // 强制刷新 UI + 封面
                     lastToggleRenderedState = null;
                     updateBaihuseToggleUI(true);
                     App.applyBaihuseToAllVisible(true);
                 });
                 lastToggleRenderedState = null;
             }
+
+            // --- 域名切换按钮 ---
+            let domainBtn = document.getElementById('fc2-domain-toggle');
+            if (!domainBtn) {
+                domainBtn = document.createElement('button');
+                domainBtn.id = 'fc2-domain-toggle';
+                domainBtn.type = 'button';
+                domainBtn.className = 'fc2-float-btn fc2-float-btn-domain';
+                domainBtn.title = '切换封面/预览数据源域名（baihuse / paipancon / shavedjav）';
+                container.appendChild(domainBtn);
+
+                domainBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cycleCoverDomain();
+                    lastDomainRendered = null;
+                    updateDomainToggleUI(true);
+                    // 强制按新域名重新拉取封面
+                    App.applyBaihuseToAllVisible(true);
+                    // 详情页预览也需要按新域名刷新（若已打开）
+                    if (location.href.includes('/articles/')) {
+                        const oldPanel = document.getElementById('fc2-custom-panel');
+                        if (oldPanel) {
+                            oldPanel.remove();
+                            setTimeout(() => App.renderDetail(), 200);
+                        }
+                    }
+                });
+                lastDomainRendered = null;
+            }
+
             updateBaihuseToggleUI(false);
+            updateDomainToggleUI(false);
         }
 
         function updateBaihuseToggleUI(force) {
             const btn = document.getElementById('fc2-baihuse-toggle');
             if (!btn) return;
             const on = getBaihuseEnabled();
-            if (!force && lastToggleRenderedState === on) return; // 关键：状态未变不重写 DOM
+            if (!force && lastToggleRenderedState === on) return;
             lastToggleRenderedState = on;
             btn.classList.toggle('is-on', on);
             btn.classList.toggle('is-off', !on);
             btn.innerHTML = on
-                ? `<i class="fa-solid fa-image"></i> Baihuse 封面 <span class="fc2-float-code">ON</span>`
-                : `<i class="fa-regular fa-image"></i> Baihuse 封面 <span class="fc2-float-code">OFF</span>`;
+                ? `<i class="fa-solid fa-image"></i> 高清封面 <span class="fc2-float-code">ON</span>`
+                : `<i class="fa-regular fa-image"></i> 高清封面 <span class="fc2-float-code">OFF</span>`;
+        }
+
+        function updateDomainToggleUI(force) {
+            const btn = document.getElementById('fc2-domain-toggle');
+            if (!btn) return;
+            const domain = getCoverDomain();
+            if (!force && lastDomainRendered === domain) return;
+            lastDomainRendered = domain;
+            // 显示简短域名名，方便识别
+            const shortName = domain.replace('.com', '');
+            btn.innerHTML = `<i class="fa-solid fa-server"></i> 数据源 <span class="fc2-float-code">${shortName}</span>`;
+            btn.title = `当前数据源: ${domain}\n点击切换: ${COVER_DOMAINS.join(' → ')}`;
         }
 
         const API = {
@@ -560,7 +652,8 @@
             },
 
             async getBaihuse(fc2code) {
-                const url = `https://baihuse.com/fc2daily/detail/FC2-PPV-${fc2code}`;
+                const domain = getCoverDomain();
+                const url = `https://${domain}/fc2daily/detail/FC2-PPV-${fc2code}`;
                 return new Promise(resolve => {
                     GM_xmlhttpRequest({
                         method: "GET",
@@ -574,7 +667,11 @@
                             const images = Array.from(doc.querySelectorAll('img'))
                                 .map(img => img.getAttribute('src'))
                                 .filter(src => src && src.includes(expectedPath))
-                                .map(src => src.startsWith('/') ? `https://baihuse.com${src}` : `https://baihuse.com/${src}`);
+                                .map(src => {
+                                    if (src.startsWith('http')) return src;
+                                    if (src.startsWith('/')) return `https://${domain}${src}`;
+                                    return `https://${domain}/${src}`;
+                                });
 
                             const videos = Array.from(doc.querySelectorAll('video'))
                                 .map(v => {
@@ -586,7 +683,11 @@
                                     return src;
                                 })
                                 .filter(src => src && src.includes(expectedPath))
-                                .map(src => src.startsWith('/') ? `https://baihuse.com${src}` : `https://baihuse.com/${src}`);
+                                .map(src => {
+                                    if (src.startsWith('http')) return src;
+                                    if (src.startsWith('/')) return `https://${domain}${src}`;
+                                    return `https://${domain}/${src}`;
+                                });
 
                             resolve({ images, videos });
                         },
@@ -597,7 +698,7 @@
         };
 
         const App = {
-            // force=true 时忽略 dataset 标记，用于手动开关
+            // force=true 时忽略 dataset 标记，用于手动开关 / 域名切换
             applyBaihuseToAllVisible(force) {
                 const enabled = getBaihuseEnabled();
                 const links = document.querySelectorAll('a[href*="/articles/"]');
@@ -797,6 +898,7 @@
                 const grid = document.getElementById('fc2-preview-grid');
                 let mediaHtml = '';
 
+                // 使用当前选中域名再拉一次（上面 Promise.all 已按当前域名请求）
                 const baihuse = await API.getBaihuse(fc2code);
 
                 baihuse.videos.forEach(src => {
@@ -808,7 +910,7 @@
                 });
 
                 if (!mediaHtml) {
-                    grid.innerHTML = `<div style="color: gray; padding: 20px; text-align: center; grid-column: 1 / -1;">暫無可用的預覽圖片或影片</div>`;
+                    grid.innerHTML = `<div style="color: gray; padding: 20px; text-align: center; grid-column: 1 / -1;">暫無可用的預覽圖片或影片（当前数据源: ${getCoverDomain()}）</div>`;
                 } else {
                     grid.innerHTML = mediaHtml;
                 }
@@ -833,6 +935,7 @@
                 const oldPanel = document.getElementById('fc2-custom-panel');
                 if (oldPanel) oldPanel.remove();
                 lastToggleRenderedState = null;
+                lastDomainRendered = null;
                 setTimeout(() => App.init(), 300);
             } else {
                 clearTimeout(renderTimeout);
