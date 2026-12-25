@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.23
-// @description  MissAV&SupJav — 左下拖动手柄缩小
+// @version      2.2.24
+// @description  MissAV&SupJav — 右上面板置顶压过站点菜单
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -499,13 +499,12 @@
         GM_addStyle(`
             #subtitle-loader-panel {
                 position: fixed;
-                /* 避开 MissAV 顶部搜索/菜单栏（约 56–72px） */
-                top: 72px;
+                top: 8px;
                 right: 12px;
                 background: rgba(0, 0, 0, 0.9);
                 padding: 12px;
                 border-radius: 10px;
-                z-index: 2147483646;
+                z-index: 2147483647;
                 color: white;
                 font-family: Arial, sans-serif;
                 box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
@@ -989,6 +988,41 @@
     }
 
     // ======================== 字幕面板 ========================
+    /** 右上面板置顶：压过 MissAV/SupJav 站点菜单与搜索栏 */
+    function placeControlPanelOnTop(panel) {
+        if (!panel) panel = document.getElementById('subtitle-loader-panel');
+        if (!panel) return;
+        try {
+            // 挪到 body 末尾，减少被同级元素盖住的概率
+            if (panel.parentElement === document.body) {
+                document.body.appendChild(panel);
+            }
+        } catch (_) {}
+        panel.style.setProperty('position', 'fixed', 'important');
+        panel.style.setProperty('z-index', '2147483647', 'important');
+        panel.style.setProperty('pointer-events', 'auto', 'important');
+        // 未手动拖过时贴在最上方
+        if (!panel.dataset.userMoved) {
+            panel.style.setProperty('top', '8px', 'important');
+            panel.style.setProperty('right', '12px', 'important');
+            panel.style.setProperty('left', 'auto', 'important');
+            panel.style.setProperty('bottom', 'auto', 'important');
+        }
+        // 探测站点 fixed 顶栏，尽量让面板 z-index 更高（数值已近上限）
+        try {
+            let maxZ = 2147483647;
+            document.querySelectorAll('header, nav, [class*="header" i], [class*="navbar" i], [class*="nav-bar" i]').forEach((el) => {
+                if (!(el instanceof HTMLElement)) return;
+                const st = getComputedStyle(el);
+                if (st.position !== 'fixed' && st.position !== 'sticky') return;
+                const z = parseInt(st.zIndex, 10);
+                if (Number.isFinite(z) && z >= maxZ) {
+                    // 无法再升高 z-index 时，保持置顶坐标即可
+                }
+            });
+        } catch (_) {}
+    }
+
     /**
      * 右上角面板拖动/收缩 —— 完全仿照右下角列表面板的绑定方式。
      * 每次调用都会 clone 按钮/标题以清掉失效监听，再重新绑定。
@@ -997,16 +1031,7 @@
         if (!panel) panel = document.getElementById('subtitle-loader-panel');
         if (!panel || !document.contains(panel)) return;
 
-        panel.style.setProperty('position', 'fixed', 'important');
-        panel.style.setProperty('z-index', '2147483646', 'important');
-        panel.style.setProperty('pointer-events', 'auto', 'important');
-        // 若仍贴在很靠上的位置，自动下移避开站点顶栏
-        try {
-            const topPx = parseFloat(panel.style.top) || panel.getBoundingClientRect().top;
-            if (!panel.style.left && topPx < 56) {
-                panel.style.setProperty('top', '72px', 'important');
-            }
-        } catch (_) {}
+        placeControlPanelOnTop(panel);
 
         // 确保 header 结构存在
         let header = panel.querySelector('#subtitle-loader-header');
@@ -1047,6 +1072,7 @@
             if (e.button !== 0) return;
             if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a, #subtitle-minimize-btn')) return;
             const rect = panel.getBoundingClientRect();
+            panel.dataset.userMoved = '1';
             panel._mvDrag = {
                 startX: e.clientX,
                 startY: e.clientY,
@@ -1281,10 +1307,7 @@
             </div>
         `;
         document.body.appendChild(panel);
-        // 默认避开站点顶栏（搜索/菜单）
-        panel.style.setProperty('top', '72px', 'important');
-        panel.style.setProperty('right', '12px', 'important');
-        panel.style.setProperty('z-index', '2147483646', 'important');
+        placeControlPanelOnTop(panel);
         console.log('字幕加载器面板已创建');
         // 立即绑定拖动/收缩，避免后续逻辑抛错导致不可用
         bindControlPanelChrome(panel);
