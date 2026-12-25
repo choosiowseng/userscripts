@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.1
-// @description  MissAV&SupJav — 右下角独立字幕列表 / 面板透明度 / 未选中自动跟随
+// @version      2.2.2
+// @description  MissAV&SupJav — 字幕列表可见条数可设 / 面板透明度默认80%
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -284,7 +284,8 @@
         bgOpacity: 70,
         encoding: 'utf-8',
         minimized: false,
-        panelOpacity: 92
+        panelOpacity: 80,
+        listVisibleCount: 5
     };
     let subtitleStyle = { ...defaultSubtitleStyle };
 
@@ -551,7 +552,7 @@
                 bottom: 16px;
                 width: 340px;
                 max-width: calc(100vw - 24px);
-                max-height: min(48vh, 420px);
+                max-height: min(70vh, 560px);
                 display: flex;
                 flex-direction: column;
                 background: rgba(10, 12, 18, 0.94);
@@ -563,6 +564,8 @@
                 font-family: Arial, sans-serif;
                 overflow: hidden;
                 backdrop-filter: blur(12px);
+                --sub-list-row-h: 40px;
+                --sub-list-visible: 5;
             }
             #subtitle-list-panel.minimized {
                 max-height: none;
@@ -660,8 +663,10 @@
             }
             #subtitle-list {
                 flex: 1;
-                min-height: 120px;
-                max-height: min(36vh, 320px);
+                min-height: 0;
+                /* 高度由 JS 按「可见条数」计算：--sub-list-row-h * listVisibleCount */
+                height: calc(var(--sub-list-row-h, 40px) * var(--sub-list-visible, 5));
+                max-height: min(48vh, 480px);
                 overflow-y: auto;
                 overflow-x: hidden;
                 background: rgba(0,0,0,0.35);
@@ -947,8 +952,12 @@
                             <input type="range" id="subtitle-bg-opacity" min="0" max="100" step="5" value="70" style="width: 100%;" />
                         </label>
                         <label style="display: block; font-size: 11px; margin-bottom: 8px;">
-                            面板透明度: <span id="panel-opacity-value">92</span>%
-                            <input type="range" id="panel-opacity" min="30" max="100" step="1" value="92" style="width: 100%;" />
+                            面板透明度: <span id="panel-opacity-value">80</span>%
+                            <input type="range" id="panel-opacity" min="30" max="100" step="1" value="80" style="width: 100%;" />
+                        </label>
+                        <label style="display: block; font-size: 11px; margin-bottom: 8px;">
+                            列表可见条数: <span id="list-visible-count-value">5</span>
+                            <input type="range" id="list-visible-count" min="3" max="20" step="1" value="5" style="width: 100%;" />
                         </label>
                         <button id="save-subtitle-style" style="width: 100%; padding: 6px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px;">💾 保存设置</button>
                     </div>
@@ -1077,11 +1086,22 @@
         const panelOpacityInput = document.getElementById('panel-opacity');
         if (panelOpacityInput) {
             panelOpacityInput.addEventListener('input', (e) => {
-                const val = clamp(parseFloat(e.target.value) || 92, 30, 100);
+                const val = clamp(parseFloat(e.target.value) || 80, 30, 100);
                 subtitleStyle.panelOpacity = val;
                 const disp = document.getElementById('panel-opacity-value');
                 if (disp) disp.textContent = String(Math.round(val));
                 applyPanelOpacity();
+            });
+        }
+
+        const listVisibleInput = document.getElementById('list-visible-count');
+        if (listVisibleInput) {
+            listVisibleInput.addEventListener('input', (e) => {
+                const val = clamp(parseInt(e.target.value, 10) || 5, 3, 20);
+                subtitleStyle.listVisibleCount = val;
+                const disp = document.getElementById('list-visible-count-value');
+                if (disp) disp.textContent = String(val);
+                applyListVisibleCount();
             });
         }
 
@@ -1621,6 +1641,12 @@
         const panelOpacityDisp = document.getElementById('panel-opacity-value');
         if (panelOpacityDisp) panelOpacityDisp.textContent = String(Math.round(panelOpacityVal));
 
+        const listVisibleInput = document.getElementById('list-visible-count');
+        const listVisibleVal = subtitleStyle.listVisibleCount ?? defaultSubtitleStyle.listVisibleCount;
+        if (listVisibleInput) listVisibleInput.value = listVisibleVal;
+        const listVisibleDisp = document.getElementById('list-visible-count-value');
+        if (listVisibleDisp) listVisibleDisp.textContent = String(listVisibleVal);
+
         const panel = document.getElementById('subtitle-loader-panel');
         const minBtn = document.getElementById('subtitle-minimize-btn');
         if (panel && minBtn) {
@@ -1634,14 +1660,34 @@
         }
         applySubtitleStyleToElement();
         applyPanelOpacity();
+        applyListVisibleCount();
     }
 
     function applyPanelOpacity() {
-        const op = clamp((Number(subtitleStyle.panelOpacity) || 92) / 100, 0.3, 1);
+        const op = clamp((Number(subtitleStyle.panelOpacity) || 80) / 100, 0.3, 1);
         const main = document.getElementById('subtitle-loader-panel');
         const list = document.getElementById('subtitle-list-panel');
         if (main) main.style.opacity = String(op);
         if (list) list.style.opacity = String(op);
+    }
+
+    function applyListVisibleCount() {
+        const n = clamp(parseInt(subtitleStyle.listVisibleCount, 10) || 5, 3, 20);
+        subtitleStyle.listVisibleCount = n;
+        const listPanel = document.getElementById('subtitle-list-panel');
+        const list = document.getElementById('subtitle-list');
+        if (listPanel) {
+            listPanel.style.setProperty('--sub-list-visible', String(n));
+        }
+        // 用实际行高更准：有条目时测一下
+        if (list) {
+            const sample = list.querySelector('.sub-list-item');
+            if (sample) {
+                const h = sample.getBoundingClientRect().height || 40;
+                if (listPanel) listPanel.style.setProperty('--sub-list-row-h', h + 'px');
+            }
+            list.style.height = `calc(var(--sub-list-row-h, 40px) * ${n})`;
+        }
     }
 
     function clearSubtitle() {
@@ -1726,6 +1772,7 @@
         subtitleListBound = false;
         bindSubtitleListUI();
         applyPanelOpacity();
+        applyListVisibleCount();
     }
 
     function bindSubtitleListUI() {
@@ -1858,6 +1905,7 @@
         }
         list.innerHTML = '';
         list.appendChild(frag);
+        applyListVisibleCount();
 
         // 无选中时滚到当前播放行
         if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
