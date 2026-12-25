@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.3
-// @description  MissAV&SupJav — 修复列表可见条数与自动跟随滚动
+// @version      2.2.4
+// @description  MissAV&SupJav — 跟随滚动：当前句置顶与播放同步
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -1579,10 +1579,25 @@
     function syncSubtitleListToTime(mediaTime) {
         if (!isTopWindow() || !subtitles.length) return;
         const t = (Number(mediaTime) || 0) + (Number(subtitleOffset) || 0);
-        const foundIndex = findSubtitleIndexAtTime(t);
-        if (foundIndex === activeSubtitleIndex) return;
+        let foundIndex = findSubtitleIndexAtTime(t);
+
+        // 句间间隙：已过上一句 end 时，直接对准下一句，避免列表一直停在「晚一句」
+        if (foundIndex < 0 && subtitles.length) {
+            for (let i = 0; i < subtitles.length; i++) {
+                if (t < subtitles[i].start) {
+                    foundIndex = i;
+                    break;
+                }
+            }
+            if (foundIndex < 0) foundIndex = subtitles.length - 1;
+        }
+
+        const prevIndex = activeSubtitleIndex;
         activeSubtitleIndex = foundIndex;
-        try { updateSubtitleListHighlight(); } catch (_) {}
+        // 换句必刷新；同句也置顶钉住，保证「列表第一句 = 当前播放句」
+        if (foundIndex !== prevIndex || subtitleListSelectedIndex < 0) {
+            try { updateSubtitleListHighlight(); } catch (_) {}
+        }
     }
 
     function updateSubtitle() {
@@ -1604,8 +1619,8 @@
         // 播放器帧：向宿主汇报进度，驱动右下角列表跟随
         try { reportPlaybackProgress(mediaTime); } catch (_) {}
 
-        // 宿主页：直接更新列表
-        if (isTopWindow() && foundIndex !== prevIndex) {
+        // 宿主页：换句或跟随模式下刷新列表（当前句置顶）
+        if (isTopWindow() && (foundIndex !== prevIndex || subtitleListSelectedIndex < 0)) {
             try { updateSubtitleListHighlight(); } catch (_) {}
         }
     }
@@ -1614,7 +1629,7 @@
     function reportPlaybackProgress(mediaTime) {
         if (isTopWindowSafe()) return;
         const now = Date.now();
-        if (now - lastProgressPostAt < 180) return;
+        if (now - lastProgressPostAt < 100) return;
         lastProgressPostAt = now;
         const t = typeof mediaTime === 'number' ? mediaTime : (videoElement && videoElement.currentTime) || 0;
         const msg = {
@@ -1968,9 +1983,8 @@
         const item = list.querySelector(`.sub-list-item[data-index="${index}"]`);
         if (!item) return;
 
-        // 用 scrollTop 居中，比 scrollIntoView(nearest) 可靠
-        const target = item.offsetTop - (list.clientHeight / 2) + (item.offsetHeight / 2);
-        const top = Math.max(0, Math.min(target, list.scrollHeight - list.clientHeight));
+        // 当前播放句对齐列表顶部 = 可见区第一句
+        const top = Math.max(0, item.offsetTop);
         try {
             if (smooth && typeof list.scrollTo === 'function') {
                 list.scrollTo({ top, behavior: 'smooth' });
@@ -2003,7 +2017,7 @@
             el.classList.toggle('selected', idx === subtitleListSelectedIndex);
         });
 
-        // 未选中时跟随视频自动滚动
+        // 未选中：当前播放句置顶，与播放器同步
         if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
             scrollSubtitleListToIndex(activeSubtitleIndex, false);
         }
