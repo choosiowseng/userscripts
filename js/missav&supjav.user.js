@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.5
-// @description  MissAV&SupJav — 列表跟随严格按时间轴，不提前跳句
+// @version      2.2.6
+// @description  MissAV&SupJav — 跟随：当前句居中显示
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -1581,7 +1581,7 @@
         const t = (Number(mediaTime) || 0) + (Number(subtitleOffset) || 0);
         const foundIndex = findSubtitleIndexAtTime(t);
 
-        // 只在真正命中某句 [start, end] 时切换；句间空隙保持上一句置顶，绝不提前跳到下一句
+        // 只在真正命中某句 [start, end] 时切换；句间空隙保持上一句居中，绝不提前跳到下一句
         if (foundIndex < 0) {
             if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
                 scrollSubtitleListToIndex(activeSubtitleIndex, false);
@@ -1823,7 +1823,7 @@
                 <div id="subtitle-list">
                     <div class="sub-list-empty">加载字幕后显示</div>
                 </div>
-                <div class="sub-list-hint">未选中时自动跟随播放 · 点击某行跳转</div>
+                <div class="sub-list-hint">未选中时当前句居中跟随 · 点击某行跳转</div>
             </div>
         `;
         document.body.appendChild(panel);
@@ -1979,8 +1979,9 @@
         const item = list.querySelector(`.sub-list-item[data-index="${index}"]`);
         if (!item) return;
 
-        // 当前播放句对齐列表顶部 = 可见区第一句
-        const top = Math.max(0, item.offsetTop);
+        // 当前播放句滚到列表可视区中间（上方已播、下方未播，避免整屏都是「未来句」显得偏快）
+        const target = item.offsetTop - (list.clientHeight / 2) + (item.offsetHeight / 2);
+        const top = Math.max(0, Math.min(target, Math.max(0, list.scrollHeight - list.clientHeight)));
         try {
             if (smooth && typeof list.scrollTo === 'function') {
                 list.scrollTo({ top, behavior: 'smooth' });
@@ -2013,7 +2014,7 @@
             el.classList.toggle('selected', idx === subtitleListSelectedIndex);
         });
 
-        // 未选中：当前播放句置顶，与播放器同步
+        // 未选中：当前播放句居中，与播放器同步
         if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
             scrollSubtitleListToIndex(activeSubtitleIndex, false);
         }
