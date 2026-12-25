@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.0
-// @description  MissAV&SupJav — 字幕列表可展开滑动选中跳转
+// @version      2.2.1
+// @description  MissAV&SupJav — 右下角独立字幕列表 / 面板透明度 / 未选中自动跟随
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -283,7 +283,8 @@
         bgColor: '#000000',
         bgOpacity: 70,
         encoding: 'utf-8',
-        minimized: false
+        minimized: false,
+        panelOpacity: 92
     };
     let subtitleStyle = { ...defaultSubtitleStyle };
 
@@ -543,64 +544,184 @@
             #subtitle-settings input[type="number"],
             #subtitle-settings input[type="range"] { width: 100%; margin-bottom: 5px; }
 
-            /* 字幕列表（展开 / 滑动 / 选中跳转） */
-            #subtitle-list-section {
-                margin-top: 8px; border-top: 1px solid #444; padding-top: 8px;
+            /* 右下角独立字幕列表面板 */
+            #subtitle-list-panel {
+                position: fixed;
+                right: 16px;
+                bottom: 16px;
+                width: 340px;
+                max-width: calc(100vw - 24px);
+                max-height: min(48vh, 420px);
+                display: flex;
+                flex-direction: column;
+                background: rgba(10, 12, 18, 0.94);
+                border: 1px solid rgba(255,255,255,0.12);
+                border-radius: 14px;
+                box-shadow: 0 12px 36px rgba(0,0,0,.45);
+                z-index: 99998;
+                color: #fff;
+                font-family: Arial, sans-serif;
+                overflow: hidden;
+                backdrop-filter: blur(12px);
             }
-            #subtitle-list-section summary {
-                cursor: pointer; font-size: 12px; color: #aaa; user-select: none;
-                display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            #subtitle-list-panel.minimized {
+                max-height: none;
             }
-            #subtitle-list-section summary:hover { color: #fff; }
+            #subtitle-list-panel.minimized .sub-list-body {
+                display: none;
+            }
+            #subtitle-list-panel.hidden-empty {
+                display: none;
+            }
+            #subtitle-list-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                padding: 10px 12px;
+                background: rgba(255,255,255,0.04);
+                border-bottom: 1px solid rgba(255,255,255,0.08);
+                cursor: move;
+                user-select: none;
+                flex-shrink: 0;
+            }
+            #subtitle-list-header .sub-list-title {
+                font-size: 13px;
+                font-weight: 700;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
             #subtitle-list-count {
-                font-size: 11px; color: #7c9cff; font-weight: 700;
+                font-size: 11px;
+                color: #7c9cff;
+                font-weight: 700;
+                background: rgba(124,156,255,0.15);
+                padding: 2px 8px;
+                border-radius: 999px;
+            }
+            #subtitle-list-header-actions {
+                display: flex;
+                align-items: center;
+                gap: 4px;
+            }
+            #subtitle-list-header-actions button {
+                height: 26px;
+                min-width: 26px;
+                padding: 0 8px;
+                border: none;
+                border-radius: 6px;
+                background: rgba(255,255,255,0.08);
+                color: #fff;
+                font-size: 12px;
+                cursor: pointer;
+            }
+            #subtitle-list-header-actions button:hover {
+                background: rgba(124,156,255,0.28);
+            }
+            .sub-list-body {
+                display: flex;
+                flex-direction: column;
+                min-height: 0;
+                flex: 1;
+                padding: 8px 10px 10px;
             }
             #subtitle-list-toolbar {
-                display: flex; gap: 6px; margin: 8px 0 6px; align-items: center;
+                display: flex;
+                gap: 6px;
+                margin-bottom: 8px;
+                align-items: center;
+                flex-shrink: 0;
             }
             #subtitle-list-filter {
-                flex: 1; height: 28px; padding: 0 8px; box-sizing: border-box;
-                background: #333; color: #fff; border: none; border-radius: 4px; font-size: 11px;
+                flex: 1;
+                height: 28px;
+                padding: 0 8px;
+                box-sizing: border-box;
+                background: #222;
+                color: #fff;
+                border: 1px solid #333;
+                border-radius: 6px;
+                font-size: 11px;
             }
-            #subtitle-list-follow {
-                height: 28px; padding: 0 10px; border: none; border-radius: 4px;
-                background: #444; color: #fff; font-size: 11px; cursor: pointer; white-space: nowrap;
+            #subtitle-list-clear-sel {
+                height: 28px;
+                padding: 0 10px;
+                border: none;
+                border-radius: 6px;
+                background: #444;
+                color: #fff;
+                font-size: 11px;
+                cursor: pointer;
+                white-space: nowrap;
             }
-            #subtitle-list-follow.active {
-                background: rgba(124, 156, 255, 0.35); color: #fff;
+            #subtitle-list-clear-sel:hover {
+                background: rgba(124,156,255,0.35);
             }
             #subtitle-list {
-                max-height: 260px; overflow-y: auto; overflow-x: hidden;
-                background: #1a1a1a; border-radius: 6px; border: 1px solid #333;
-                scrollbar-width: thin; scrollbar-color: #555 #222;
+                flex: 1;
+                min-height: 120px;
+                max-height: min(36vh, 320px);
+                overflow-y: auto;
+                overflow-x: hidden;
+                background: rgba(0,0,0,0.35);
+                border-radius: 8px;
+                border: 1px solid #2a2a2a;
+                scrollbar-width: thin;
+                scrollbar-color: #555 #222;
             }
             #subtitle-list::-webkit-scrollbar { width: 6px; }
             #subtitle-list::-webkit-scrollbar-thumb { background: #555; border-radius: 3px; }
             .sub-list-item {
-                display: grid; grid-template-columns: 72px 1fr; gap: 8px;
-                padding: 7px 10px; font-size: 11px; line-height: 1.35;
-                border-bottom: 1px solid #2a2a2a; cursor: pointer; color: #ccc;
+                display: grid;
+                grid-template-columns: 72px 1fr;
+                gap: 8px;
+                padding: 7px 10px;
+                font-size: 11px;
+                line-height: 1.35;
+                border-bottom: 1px solid #2a2a2a;
+                cursor: pointer;
+                color: #ccc;
             }
             .sub-list-item:hover { background: rgba(124, 156, 255, 0.12); color: #fff; }
             .sub-list-item.active {
-                background: rgba(76, 175, 80, 0.22); color: #fff;
-                border-left: 3px solid #4CAF50; padding-left: 7px;
+                background: rgba(76, 175, 80, 0.22);
+                color: #fff;
+                border-left: 3px solid #4CAF50;
+                padding-left: 7px;
             }
             .sub-list-item.selected {
-                background: rgba(124, 156, 255, 0.28); color: #fff;
-                border-left: 3px solid #7c9cff; padding-left: 7px;
+                background: rgba(124, 156, 255, 0.28);
+                color: #fff;
+                border-left: 3px solid #7c9cff;
+                padding-left: 7px;
             }
             .sub-list-time {
-                color: #7c9cff; font-variant-numeric: tabular-nums; font-weight: 700;
+                color: #7c9cff;
+                font-variant-numeric: tabular-nums;
+                font-weight: 700;
                 white-space: nowrap;
             }
             .sub-list-item.active .sub-list-time { color: #81c784; }
             .sub-list-text {
-                overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
-                -webkit-box-orient: vertical; word-break: break-word;
+                overflow: hidden;
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                word-break: break-word;
             }
             .sub-list-empty {
-                padding: 16px 10px; text-align: center; color: #666; font-size: 11px;
+                padding: 20px 10px;
+                text-align: center;
+                color: #666;
+                font-size: 11px;
+            }
+            .sub-list-hint {
+                margin-top: 6px;
+                font-size: 10px;
+                color: #666;
+                text-align: center;
+                flex-shrink: 0;
             }
 
             /* Seek Bar (SupJav + MissAV) */
@@ -825,6 +946,10 @@
                             背景透明度: <span id="bg-opacity-value">70</span>%
                             <input type="range" id="subtitle-bg-opacity" min="0" max="100" step="5" value="70" style="width: 100%;" />
                         </label>
+                        <label style="display: block; font-size: 11px; margin-bottom: 8px;">
+                            面板透明度: <span id="panel-opacity-value">92</span>%
+                            <input type="range" id="panel-opacity" min="30" max="100" step="1" value="92" style="width: 100%;" />
+                        </label>
                         <button id="save-subtitle-style" style="width: 100%; padding: 6px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px;">💾 保存设置</button>
                     </div>
                 </details>
@@ -843,20 +968,6 @@
                             </select>
                             <button id="subtitle-load-btn" style="flex: 1; padding: 6px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer;">加载</button>
                         </div>
-                    </div>
-                </details>
-
-                <details id="subtitle-list-section" open>
-                    <summary>
-                        <span>📜 字幕列表（点击跳转）</span>
-                        <span id="subtitle-list-count">0</span>
-                    </summary>
-                    <div id="subtitle-list-toolbar">
-                        <input type="text" id="subtitle-list-filter" placeholder="筛选字幕文字..." />
-                        <button type="button" id="subtitle-list-follow" class="active" title="播放时自动滚动到当前字幕">跟随</button>
-                    </div>
-                    <div id="subtitle-list">
-                        <div class="sub-list-empty">加载字幕后在此展开浏览</div>
                     </div>
                 </details>
 
@@ -880,9 +991,10 @@
             showStatus('search-status', `加载缓存结果 (${searchCache.results.length} 条)`, 'info');
         }
 
-        // 字幕列表 UI（加载后可滑动选中跳转）
+        // 右下角独立字幕列表
         subtitleListBound = false;
-        bindSubtitleListUI();
+        createSubtitleListPanel();
+        applyPanelOpacity();
         renderSubtitleList();
 
         const detectedID = getMovieID();
@@ -962,6 +1074,17 @@
             if (isSupjavHost() && (originalSubtitleText || subtitles.length)) publishSubtitleToPlayers();
         });
 
+        const panelOpacityInput = document.getElementById('panel-opacity');
+        if (panelOpacityInput) {
+            panelOpacityInput.addEventListener('input', (e) => {
+                const val = clamp(parseFloat(e.target.value) || 92, 30, 100);
+                subtitleStyle.panelOpacity = val;
+                const disp = document.getElementById('panel-opacity-value');
+                if (disp) disp.textContent = String(Math.round(val));
+                applyPanelOpacity();
+            });
+        }
+
         document.getElementById('subtitle-encoding').addEventListener('change', (e) => {
             subtitleStyle.encoding = e.target.value;
             saveSubtitleStyle();
@@ -969,6 +1092,7 @@
 
         document.getElementById('save-subtitle-style').addEventListener('click', () => {
             saveSubtitleStyle();
+            applyPanelOpacity();
             showStatus('subtitle-status', '字幕设置已保存', 'success');
             if (isSupjavHost() && (originalSubtitleText || subtitles.length)) {
                 publishSubtitleToPlayers({ force: true });
@@ -1098,9 +1222,8 @@
                 subtitles = parsedSubs;
                 activeSubtitleIndex = -1;
                 subtitleListSelectedIndex = -1;
+                subtitleListMinimized = false;
                 renderSubtitleList();
-                const section = document.getElementById('subtitle-list-section');
-                if (section) section.open = true;
                 showStatus('subtitle-status', `本地字幕加载成功！共 ${parsedSubs.length} 条`, 'success');
                 if (isSupjavHost()) {
                     publishSubtitleToPlayers({ force: true });
@@ -1149,9 +1272,8 @@
             subtitles = parsedSubs;
             activeSubtitleIndex = -1;
             subtitleListSelectedIndex = -1;
+            subtitleListMinimized = false;
             renderSubtitleList();
-            const section = document.getElementById('subtitle-list-section');
-            if (section) section.open = true;
 
             if (isSupjavHost()) {
                 publishSubtitleToPlayers({ force: true });
@@ -1493,6 +1615,12 @@
             if (displayEl) displayEl.textContent = typeof val === 'number' ? val.toFixed(key === 'offset' ? 1 : 0) : val;
         }
 
+        const panelOpacityInput = document.getElementById('panel-opacity');
+        const panelOpacityVal = subtitleStyle.panelOpacity ?? defaultSubtitleStyle.panelOpacity;
+        if (panelOpacityInput) panelOpacityInput.value = panelOpacityVal;
+        const panelOpacityDisp = document.getElementById('panel-opacity-value');
+        if (panelOpacityDisp) panelOpacityDisp.textContent = String(Math.round(panelOpacityVal));
+
         const panel = document.getElementById('subtitle-loader-panel');
         const minBtn = document.getElementById('subtitle-minimize-btn');
         if (panel && minBtn) {
@@ -1505,6 +1633,15 @@
             }
         }
         applySubtitleStyleToElement();
+        applyPanelOpacity();
+    }
+
+    function applyPanelOpacity() {
+        const op = clamp((Number(subtitleStyle.panelOpacity) || 92) / 100, 0.3, 1);
+        const main = document.getElementById('subtitle-loader-panel');
+        const list = document.getElementById('subtitle-list-panel');
+        if (main) main.style.opacity = String(op);
+        if (list) list.style.opacity = String(op);
     }
 
     function clearSubtitle() {
@@ -1537,11 +1674,11 @@
         }
     }
 
-    // ======================== 字幕列表（展开 / 滑动 / 选中跳转） ========================
-    let subtitleListFollow = true;
+    // ======================== 右下角独立字幕列表 ========================
     let subtitleListFilter = '';
     let subtitleListSelectedIndex = -1;
     let subtitleListBound = false;
+    let subtitleListMinimized = false;
 
     function formatSubTime(sec) {
         const t = Math.max(0, Number(sec) || 0);
@@ -1556,12 +1693,46 @@
         return `${mm}:${ss}.${mss}`;
     }
 
+    function createSubtitleListPanel() {
+        if (document.getElementById('subtitle-list-panel')) {
+            bindSubtitleListUI();
+            return;
+        }
+        const panel = document.createElement('div');
+        panel.id = 'subtitle-list-panel';
+        panel.className = 'hidden-empty';
+        panel.innerHTML = `
+            <div id="subtitle-list-header">
+                <div class="sub-list-title">
+                    <span>📜 字幕列表</span>
+                    <span id="subtitle-list-count">0</span>
+                </div>
+                <div id="subtitle-list-header-actions">
+                    <button type="button" id="subtitle-list-min-btn" title="最小化">−</button>
+                </div>
+            </div>
+            <div class="sub-list-body">
+                <div id="subtitle-list-toolbar">
+                    <input type="text" id="subtitle-list-filter" placeholder="筛选字幕文字..." />
+                    <button type="button" id="subtitle-list-clear-sel" title="清除选中，恢复自动跟随">跟随</button>
+                </div>
+                <div id="subtitle-list">
+                    <div class="sub-list-empty">加载字幕后显示</div>
+                </div>
+                <div class="sub-list-hint">未选中时自动跟随播放 · 点击某行跳转</div>
+            </div>
+        `;
+        document.body.appendChild(panel);
+        subtitleListBound = false;
+        bindSubtitleListUI();
+        applyPanelOpacity();
+    }
+
     function bindSubtitleListUI() {
         if (subtitleListBound) return;
+        const panel = document.getElementById('subtitle-list-panel');
         const list = document.getElementById('subtitle-list');
-        const filter = document.getElementById('subtitle-list-filter');
-        const followBtn = document.getElementById('subtitle-list-follow');
-        if (!list) return;
+        if (!panel || !list) return;
         subtitleListBound = true;
 
         list.addEventListener('click', (e) => {
@@ -1572,37 +1743,90 @@
             seekToSubtitleIndex(idx);
         });
 
+        const filter = document.getElementById('subtitle-list-filter');
         if (filter) {
             filter.addEventListener('input', () => {
                 subtitleListFilter = (filter.value || '').trim().toLowerCase();
                 renderSubtitleList();
             });
         }
-        if (followBtn) {
-            followBtn.classList.toggle('active', subtitleListFollow);
-            followBtn.addEventListener('click', () => {
-                subtitleListFollow = !subtitleListFollow;
-                followBtn.classList.toggle('active', subtitleListFollow);
-                if (subtitleListFollow && activeSubtitleIndex >= 0) {
+
+        const clearSel = document.getElementById('subtitle-list-clear-sel');
+        if (clearSel) {
+            clearSel.addEventListener('click', () => {
+                subtitleListSelectedIndex = -1;
+                updateSubtitleListHighlight();
+                if (activeSubtitleIndex >= 0) {
                     scrollSubtitleListToIndex(activeSubtitleIndex, true);
                 }
-                toast(subtitleListFollow ? '已开启跟随当前字幕' : '已关闭跟随');
+                toast('已恢复自动跟随');
             });
+        }
+
+        const minBtn = document.getElementById('subtitle-list-min-btn');
+        if (minBtn) {
+            minBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                subtitleListMinimized = !subtitleListMinimized;
+                panel.classList.toggle('minimized', subtitleListMinimized);
+                minBtn.textContent = subtitleListMinimized ? '+' : '−';
+            });
+        }
+
+        // 拖拽右下角列表
+        const header = document.getElementById('subtitle-list-header');
+        if (header) {
+            let dragging = false;
+            let startX = 0, startY = 0, initLeft = 0, initTop = 0;
+            header.addEventListener('mousedown', (e) => {
+                if (e.target.closest('button')) return;
+                dragging = true;
+                startX = e.clientX;
+                startY = e.clientY;
+                const rect = panel.getBoundingClientRect();
+                initLeft = rect.left;
+                initTop = rect.top;
+                panel.style.right = 'auto';
+                panel.style.bottom = 'auto';
+                panel.style.left = initLeft + 'px';
+                panel.style.top = initTop + 'px';
+                e.preventDefault();
+            });
+            document.addEventListener('mousemove', (e) => {
+                if (!dragging) return;
+                const nx = initLeft + (e.clientX - startX);
+                const ny = initTop + (e.clientY - startY);
+                panel.style.left = Math.max(0, Math.min(window.innerWidth - 80, nx)) + 'px';
+                panel.style.top = Math.max(0, Math.min(window.innerHeight - 40, ny)) + 'px';
+            });
+            document.addEventListener('mouseup', () => { dragging = false; });
         }
     }
 
     function renderSubtitleList() {
+        createSubtitleListPanel();
+        const panel = document.getElementById('subtitle-list-panel');
         const list = document.getElementById('subtitle-list');
         const countEl = document.getElementById('subtitle-list-count');
-        if (!list) return;
+        if (!panel || !list) return;
         bindSubtitleListUI();
 
         if (countEl) countEl.textContent = String(subtitles.length || 0);
 
         if (!subtitles.length) {
-            list.innerHTML = '<div class="sub-list-empty">加载字幕后在此展开浏览</div>';
+            panel.classList.add('hidden-empty');
+            list.innerHTML = '<div class="sub-list-empty">加载字幕后显示</div>';
             subtitleListSelectedIndex = -1;
             return;
+        }
+
+        panel.classList.remove('hidden-empty');
+        if (subtitleListMinimized) {
+            panel.classList.add('minimized');
+            const minBtn = document.getElementById('subtitle-list-min-btn');
+            if (minBtn) minBtn.textContent = '+';
+        } else {
+            panel.classList.remove('minimized');
         }
 
         const filter = subtitleListFilter;
@@ -1634,11 +1858,17 @@
         }
         list.innerHTML = '';
         list.appendChild(frag);
+
+        // 无选中时滚到当前播放行
+        if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
+            scrollSubtitleListToIndex(activeSubtitleIndex, false);
+        }
     }
 
     function scrollSubtitleListToIndex(index, smooth) {
         const list = document.getElementById('subtitle-list');
-        if (!list) return;
+        const panel = document.getElementById('subtitle-list-panel');
+        if (!list || !panel || panel.classList.contains('minimized') || panel.classList.contains('hidden-empty')) return;
         const item = list.querySelector(`.sub-list-item[data-index="${index}"]`);
         if (!item) return;
         try {
@@ -1654,17 +1884,26 @@
     function updateSubtitleListHighlight() {
         const list = document.getElementById('subtitle-list');
         if (!list || !subtitles.length) return;
+
+        // 播放离开手动选中的那一行后，清除选中 → 恢复自动跟随
+        if (
+            subtitleListSelectedIndex >= 0 &&
+            activeSubtitleIndex >= 0 &&
+            activeSubtitleIndex !== subtitleListSelectedIndex
+        ) {
+            subtitleListSelectedIndex = -1;
+        }
+
         const items = list.querySelectorAll('.sub-list-item');
         items.forEach((el) => {
             const idx = parseInt(el.dataset.index, 10);
             el.classList.toggle('active', idx === activeSubtitleIndex);
             el.classList.toggle('selected', idx === subtitleListSelectedIndex);
         });
-        if (subtitleListFollow && activeSubtitleIndex >= 0) {
-            const section = document.getElementById('subtitle-list-section');
-            if (section && section.open) {
-                scrollSubtitleListToIndex(activeSubtitleIndex, false);
-            }
+
+        // 未选中时跟随视频自动滚动
+        if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
+            scrollSubtitleListToIndex(activeSubtitleIndex, false);
         }
     }
 
@@ -2773,7 +3012,7 @@
 
     function isOurUI(el) {
         if (!(el instanceof HTMLElement)) return false;
-        return !!(el.closest('#subtitle-loader-panel, #sj-seek-bar, #mv-seek-bar, .sj-toast-wrap, #mv-play-cluster, #btnControl, .mv-ios-cluster, .mv-quick-control'));
+        return !!(el.closest('#subtitle-loader-panel, #subtitle-list-panel, #sj-seek-bar, #mv-seek-bar, .sj-toast-wrap, #mv-play-cluster, #btnControl, .mv-ios-cluster, .mv-quick-control'));
     }
 
     function isPlayerProtectedElement(el) {
@@ -3491,6 +3730,10 @@
         try {
             document.querySelectorAll('#subtitle-loader-panel').forEach(el => el.remove());
         } catch (_) {}
+        try {
+            document.getElementById('subtitle-list-panel')?.remove();
+        } catch (_) {}
+        subtitleListMinimized = false;
         if (seekBarEl) {
             try { seekBarEl.remove(); } catch (_) {}
             seekBarEl = null;
@@ -3513,7 +3756,7 @@
         if (!isHostPage()) return;
 
         if (!isVideoPage()) {
-            if (document.getElementById('subtitle-loader-panel')) cleanup();
+            if (document.getElementById('subtitle-loader-panel') || document.getElementById('subtitle-list-panel')) cleanup();
             lastHostHref = getPageKey();
             return;
         }
