@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MissAV&SupJav Tools
 // @namespace    https://raw.githubusercontent.com/choosiowseng/userscripts/main/js/missav&supjav.user.js
-// @version      2.2.6
-// @description  MissAV&SupJav — 跟随：当前句居中显示
+// @version      2.2.10
+// @description  MissAV&SupJav — 延迟焦点不着色
 // @author       MissAV&SupJav
 // @license      MIT
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
@@ -285,7 +285,8 @@
         encoding: 'utf-8',
         minimized: false,
         panelOpacity: 80,
-        listVisibleCount: 5
+        listVisibleCount: 5,
+        listDelayCues: 3
     };
     let subtitleStyle = { ...defaultSubtitleStyle };
 
@@ -468,10 +469,10 @@
         GM_addStyle(`
             #subtitle-loader-panel {
                 position: fixed;
-                top: 20px;
-                right: 20px;
+                top: 12px;
+                right: 12px;
                 background: rgba(0, 0, 0, 0.9);
-                padding: 15px;
+                padding: 12px;
                 border-radius: 10px;
                 z-index: 99999;
                 color: white;
@@ -479,15 +480,42 @@
                 box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
                 min-width: 280px;
                 max-width: 320px;
+                /* 小分辨率：整面板不超过视口，内容区可滚动 */
+                max-height: calc(100vh - 24px);
+                display: flex;
+                flex-direction: column;
                 overflow: hidden;
                 backdrop-filter: blur(10px);
+                box-sizing: border-box;
             }
             #subtitle-loader-panel h3 {
-                margin: 0 0 10px 0;
+                margin: 0 0 8px 0;
                 font-size: 16px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
+                flex-shrink: 0;
+            }
+            #subtitle-loader-panel .panel-content {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow-x: hidden;
+                overflow-y: auto;
+                padding-right: 2px;
+                scrollbar-width: thin;
+                scrollbar-color: #555 #222;
+            }
+            #subtitle-loader-panel .panel-content::-webkit-scrollbar { width: 6px; }
+            #subtitle-loader-panel .panel-content::-webkit-scrollbar-thumb {
+                background: #555; border-radius: 3px;
+            }
+            /* 设置区块展开时内部也可滚，避免单块撑爆 */
+            #subtitle-loader-panel details[open] > div {
+                max-height: min(42vh, 320px);
+                overflow-y: auto;
+                overflow-x: hidden;
+                scrollbar-width: thin;
+                scrollbar-color: #555 #222;
             }
             #subtitle-loader-panel input {
                 width: 100%;
@@ -647,19 +675,59 @@
                 border-radius: 6px;
                 font-size: 11px;
             }
-            #subtitle-list-clear-sel {
+            #subtitle-list-follow-btn {
                 height: 28px;
                 padding: 0 10px;
                 border: none;
                 border-radius: 6px;
-                background: #444;
+                background: rgba(76, 175, 80, 0.35);
                 color: #fff;
                 font-size: 11px;
                 cursor: pointer;
                 white-space: nowrap;
             }
-            #subtitle-list-clear-sel:hover {
+            #subtitle-list-follow-btn:hover {
+                background: rgba(76, 175, 80, 0.55);
+            }
+            #subtitle-list-follow-btn.paused {
+                background: #555;
+            }
+            #subtitle-list-follow-btn.paused:hover {
                 background: rgba(124,156,255,0.35);
+            }
+            #subtitle-list-delay-wrap {
+                display: inline-flex;
+                align-items: center;
+                gap: 2px;
+                height: 28px;
+                flex-shrink: 0;
+            }
+            #subtitle-list-delay-wrap span {
+                font-size: 10px;
+                color: #888;
+                white-space: nowrap;
+            }
+            #subtitle-list-delay-wrap button {
+                width: 24px;
+                height: 24px;
+                padding: 0;
+                border: none;
+                border-radius: 4px;
+                background: #444;
+                color: #fff;
+                font-size: 14px;
+                cursor: pointer;
+                line-height: 1;
+            }
+            #subtitle-list-delay-wrap button:hover {
+                background: rgba(124,156,255,0.35);
+            }
+            #subtitle-list-delay-val {
+                min-width: 16px;
+                text-align: center;
+                font-size: 12px;
+                font-weight: 700;
+                color: #7c9cff;
             }
             #subtitle-list {
                 flex: 0 0 auto;
@@ -688,11 +756,12 @@
                 color: #ccc;
             }
             .sub-list-item:hover { background: rgba(124, 156, 255, 0.12); color: #fff; }
-            .sub-list-item.active {
-                background: rgba(76, 175, 80, 0.22);
+            /* 延迟跟随焦点：只用于滚动定位，不显示颜色 */
+            /* 播放器真实当前句 */
+            .sub-list-item.playing {
+                background: rgba(255, 193, 7, 0.18);
                 color: #fff;
-                border-left: 3px solid #4CAF50;
-                padding-left: 7px;
+                box-shadow: inset 0 0 0 1px rgba(255, 193, 7, 0.35);
             }
             .sub-list-item.selected {
                 background: rgba(124, 156, 255, 0.28);
@@ -706,7 +775,7 @@
                 font-weight: 700;
                 white-space: nowrap;
             }
-            .sub-list-item.active .sub-list-time { color: #81c784; }
+            .sub-list-item.playing .sub-list-time { color: #ffc107; }
             .sub-list-text {
                 overflow: hidden;
                 display: -webkit-box;
@@ -958,6 +1027,10 @@
                             列表可见条数: <span id="list-visible-count-value">5</span>
                             <input type="range" id="list-visible-count" min="3" max="20" step="1" value="5" style="width: 100%;" />
                         </label>
+                        <label style="display: block; font-size: 11px; margin-bottom: 8px;">
+                            列表延迟句数: <span id="list-delay-cues-value">3</span>
+                            <input type="range" id="list-delay-cues" min="0" max="15" step="1" value="3" style="width: 100%;" />
+                        </label>
                         <button id="save-subtitle-style" style="width: 100%; padding: 6px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px;">💾 保存设置</button>
                     </div>
                 </details>
@@ -1104,6 +1177,19 @@
                 const disp = document.getElementById('list-visible-count-value');
                 if (disp) disp.textContent = String(val);
                 applyListVisibleCount();
+            });
+        }
+
+        const listDelayInput = document.getElementById('list-delay-cues');
+        if (listDelayInput) {
+            listDelayInput.addEventListener('input', (e) => {
+                const val = clamp(parseInt(e.target.value, 10) || 0, 0, 15);
+                subtitleStyle.listDelayCues = val;
+                const disp = document.getElementById('list-delay-cues-value');
+                if (disp) disp.textContent = String(val);
+                syncListDelayUI();
+                try { saveSubtitleStyle(); } catch (_) {}
+                updateSubtitleListHighlight();
             });
         }
 
@@ -1581,17 +1667,17 @@
         const t = (Number(mediaTime) || 0) + (Number(subtitleOffset) || 0);
         const foundIndex = findSubtitleIndexAtTime(t);
 
-        // 只在真正命中某句 [start, end] 时切换；句间空隙保持上一句居中，绝不提前跳到下一句
+        // 只在真正命中某句 [start, end] 时切换；句间空隙保持上一句，绝不提前跳到下一句
         if (foundIndex < 0) {
-            if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
-                scrollSubtitleListToIndex(activeSubtitleIndex, false);
+            if (subtitleListFollowEnabled && activeSubtitleIndex >= 0) {
+                scrollSubtitleListToIndex(getListFollowIndex(), false);
             }
             return;
         }
 
         const prevIndex = activeSubtitleIndex;
         activeSubtitleIndex = foundIndex;
-        if (foundIndex !== prevIndex || subtitleListSelectedIndex < 0) {
+        if (foundIndex !== prevIndex || subtitleListFollowEnabled) {
             try { updateSubtitleListHighlight(); } catch (_) {}
         }
     }
@@ -1695,6 +1781,12 @@
         const listVisibleDisp = document.getElementById('list-visible-count-value');
         if (listVisibleDisp) listVisibleDisp.textContent = String(listVisibleVal);
 
+        const listDelayInput = document.getElementById('list-delay-cues');
+        const listDelayVal = subtitleStyle.listDelayCues ?? defaultSubtitleStyle.listDelayCues;
+        if (listDelayInput) listDelayInput.value = listDelayVal;
+        const listDelayDisp = document.getElementById('list-delay-cues-value');
+        if (listDelayDisp) listDelayDisp.textContent = String(listDelayVal);
+
         const panel = document.getElementById('subtitle-loader-panel');
         const minBtn = document.getElementById('subtitle-minimize-btn');
         if (panel && minBtn) {
@@ -1743,8 +1835,8 @@
             listPanel.style.setProperty('--sub-list-visible', String(n));
             listPanel.style.setProperty('--sub-list-row-h', rowH + 'px');
         }
-        if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
-            scrollSubtitleListToIndex(activeSubtitleIndex, false);
+        if (subtitleListFollowEnabled && activeSubtitleIndex >= 0) {
+            scrollSubtitleListToIndex(getListFollowIndex(), false);
         }
     }
 
@@ -1783,6 +1875,9 @@
     let subtitleListSelectedIndex = -1;
     let subtitleListBound = false;
     let subtitleListMinimized = false;
+    let subtitleListFollowEnabled = true; // 跟随 / 暂停跟随
+    let subtitleListFrozenIndex = -1; // 暂停跟随时冻结的绿色焦点
+    let subtitleListIgnoreScrollEvent = false; // 程序滚动时忽略 scroll 事件
 
     function formatSubTime(sec) {
         const t = Math.max(0, Number(sec) || 0);
@@ -1818,12 +1913,18 @@
             <div class="sub-list-body">
                 <div id="subtitle-list-toolbar">
                     <input type="text" id="subtitle-list-filter" placeholder="筛选字幕文字..." />
-                    <button type="button" id="subtitle-list-clear-sel" title="清除选中，恢复自动跟随">跟随</button>
+                    <div id="subtitle-list-delay-wrap" title="列表相对播放器延迟几句">
+                        <span>延迟</span>
+                        <button type="button" id="subtitle-list-delay-minus">−</button>
+                        <span id="subtitle-list-delay-val">3</span>
+                        <button type="button" id="subtitle-list-delay-plus">+</button>
+                    </div>
+                    <button type="button" id="subtitle-list-follow-btn" title="开启/暂停自动跟随">跟随中</button>
                 </div>
                 <div id="subtitle-list">
                     <div class="sub-list-empty">加载字幕后显示</div>
                 </div>
-                <div class="sub-list-hint">未选中时当前句居中跟随 · 点击某行跳转</div>
+                <div class="sub-list-hint">黄=正在播放 · 蓝=已点选 · 点选/滚动会暂停跟随</div>
             </div>
         `;
         document.body.appendChild(panel);
@@ -1831,6 +1932,71 @@
         bindSubtitleListUI();
         applyPanelOpacity();
         applyListVisibleCount();
+    }
+
+    function getListDelayCues() {
+        return clamp(parseInt(subtitleStyle.listDelayCues, 10) || 0, 0, 15);
+    }
+
+    /** 播放器当前句再往回延迟 N 句（仅跟随开启时用于自动定位） */
+    function getListFollowIndex() {
+        if (activeSubtitleIndex < 0) return -1;
+        return Math.max(0, activeSubtitleIndex - getListDelayCues());
+    }
+
+    /** 列表绿色焦点：跟随中用延迟索引；暂停后冻结，不再跟着播放器跑 */
+    function getListFocusIndex() {
+        if (!subtitleListFollowEnabled) {
+            if (subtitleListFrozenIndex >= 0) return subtitleListFrozenIndex;
+            if (subtitleListSelectedIndex >= 0) return subtitleListSelectedIndex;
+            return getListFollowIndex();
+        }
+        return getListFollowIndex();
+    }
+
+    function setListFollowEnabled(on, silent) {
+        if (on) {
+            subtitleListFollowEnabled = true;
+            subtitleListFrozenIndex = -1;
+            subtitleListSelectedIndex = -1;
+            updateListFollowBtn();
+            updateSubtitleListHighlight();
+            if (!silent) toast('已开启跟随');
+        } else {
+            // 冻结当前绿色焦点，之后只更新黄色「正在播放」
+            if (subtitleListFrozenIndex < 0) {
+                subtitleListFrozenIndex = getListFollowIndex();
+            }
+            subtitleListFollowEnabled = false;
+            updateListFollowBtn();
+            updateSubtitleListHighlight();
+            if (!silent) toast('已暂停跟随，可自由滚动选择');
+        }
+    }
+
+    function updateListFollowBtn() {
+        const btn = document.getElementById('subtitle-list-follow-btn');
+        if (!btn) return;
+        if (subtitleListFollowEnabled) {
+            btn.textContent = '跟随中';
+            btn.classList.remove('paused');
+            btn.title = '点击暂停跟随';
+        } else {
+            btn.textContent = '已暂停';
+            btn.classList.add('paused');
+            btn.title = '点击恢复跟随';
+        }
+    }
+
+    function syncListDelayUI() {
+        const n = getListDelayCues();
+        subtitleStyle.listDelayCues = n;
+        const valEl = document.getElementById('subtitle-list-delay-val');
+        if (valEl) valEl.textContent = String(n);
+        const range = document.getElementById('list-delay-cues');
+        if (range) range.value = String(n);
+        const rangeDisp = document.getElementById('list-delay-cues-value');
+        if (rangeDisp) rangeDisp.textContent = String(n);
     }
 
     function bindSubtitleListUI() {
@@ -1845,8 +2011,23 @@
             if (!item) return;
             const idx = parseInt(item.dataset.index, 10);
             if (!Number.isFinite(idx) || idx < 0 || idx >= subtitles.length) return;
+            // 点选：暂停跟随并冻结在该句，不再自动跟回去
+            subtitleListFrozenIndex = idx;
+            subtitleListSelectedIndex = idx;
+            setListFollowEnabled(false, true);
             seekToSubtitleIndex(idx);
         });
+
+        // 滚轮 / 触控 / 拖动滚动条 → 自动暂停跟随
+        const pauseFollowByUserScroll = () => {
+            if (!subtitleListFollowEnabled || subtitleListIgnoreScrollEvent) return;
+            subtitleListFrozenIndex = getListFocusIndex();
+            setListFollowEnabled(false, true);
+            toast('已暂停跟随');
+        };
+        list.addEventListener('wheel', pauseFollowByUserScroll, { passive: true });
+        list.addEventListener('touchmove', pauseFollowByUserScroll, { passive: true });
+        list.addEventListener('scroll', pauseFollowByUserScroll, { passive: true });
 
         const filter = document.getElementById('subtitle-list-filter');
         if (filter) {
@@ -1856,17 +2037,33 @@
             });
         }
 
-        const clearSel = document.getElementById('subtitle-list-clear-sel');
-        if (clearSel) {
-            clearSel.addEventListener('click', () => {
-                subtitleListSelectedIndex = -1;
+        const followBtn = document.getElementById('subtitle-list-follow-btn');
+        if (followBtn) {
+            followBtn.addEventListener('click', () => {
+                setListFollowEnabled(!subtitleListFollowEnabled, false);
+            });
+            updateListFollowBtn();
+        }
+
+        const delayMinus = document.getElementById('subtitle-list-delay-minus');
+        const delayPlus = document.getElementById('subtitle-list-delay-plus');
+        if (delayMinus) {
+            delayMinus.addEventListener('click', () => {
+                subtitleStyle.listDelayCues = clamp(getListDelayCues() - 1, 0, 15);
+                syncListDelayUI();
+                try { saveSubtitleStyle(); } catch (_) {}
                 updateSubtitleListHighlight();
-                if (activeSubtitleIndex >= 0) {
-                    scrollSubtitleListToIndex(activeSubtitleIndex, true);
-                }
-                toast('已恢复自动跟随');
             });
         }
+        if (delayPlus) {
+            delayPlus.addEventListener('click', () => {
+                subtitleStyle.listDelayCues = clamp(getListDelayCues() + 1, 0, 15);
+                syncListDelayUI();
+                try { saveSubtitleStyle(); } catch (_) {}
+                updateSubtitleListHighlight();
+            });
+        }
+        syncListDelayUI();
 
         const minBtn = document.getElementById('subtitle-list-min-btn');
         if (minBtn) {
@@ -1937,6 +2134,7 @@
         const filter = subtitleListFilter;
         const frag = document.createDocumentFragment();
         let visible = 0;
+        const focusIdx = getListFocusIndex();
 
         for (let i = 0; i < subtitles.length; i++) {
             const sub = subtitles[i];
@@ -1947,7 +2145,8 @@
             visible++;
             const row = document.createElement('div');
             row.className = 'sub-list-item';
-            if (i === activeSubtitleIndex) row.classList.add('active');
+            if (i === focusIdx) row.classList.add('active');
+            if (i === activeSubtitleIndex) row.classList.add('playing');
             if (i === subtitleListSelectedIndex) row.classList.add('selected');
             row.dataset.index = String(i);
             row.title = `点击跳转到 ${formatSubTime(sub.start)}\n${text}`;
@@ -1964,10 +2163,11 @@
         list.innerHTML = '';
         list.appendChild(frag);
         applyListVisibleCount();
+        syncListDelayUI();
+        updateListFollowBtn();
 
-        // 无选中时滚到当前播放行
-        if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
-            scrollSubtitleListToIndex(activeSubtitleIndex, false);
+        if (subtitleListFollowEnabled && focusIdx >= 0) {
+            scrollSubtitleListToIndex(focusIdx, false);
         }
     }
 
@@ -1979,9 +2179,9 @@
         const item = list.querySelector(`.sub-list-item[data-index="${index}"]`);
         if (!item) return;
 
-        // 当前播放句滚到列表可视区中间（上方已播、下方未播，避免整屏都是「未来句」显得偏快）
         const target = item.offsetTop - (list.clientHeight / 2) + (item.offsetHeight / 2);
         const top = Math.max(0, Math.min(target, Math.max(0, list.scrollHeight - list.clientHeight)));
+        subtitleListIgnoreScrollEvent = true;
         try {
             if (smooth && typeof list.scrollTo === 'function') {
                 list.scrollTo({ top, behavior: 'smooth' });
@@ -1991,6 +2191,11 @@
         } catch (_) {
             list.scrollTop = top;
         }
+        // 程序滚动结束后再响应用户滚动
+        clearTimeout(scrollSubtitleListToIndex._t);
+        scrollSubtitleListToIndex._t = setTimeout(() => {
+            subtitleListIgnoreScrollEvent = false;
+        }, smooth ? 320 : 80);
     }
 
     function updateSubtitleListHighlight() {
@@ -1998,25 +2203,20 @@
         const list = document.getElementById('subtitle-list');
         if (!list || !subtitles.length) return;
 
-        // 播放离开手动选中的那一行后，清除选中 → 恢复自动跟随
-        if (
-            subtitleListSelectedIndex >= 0 &&
-            activeSubtitleIndex >= 0 &&
-            activeSubtitleIndex !== subtitleListSelectedIndex
-        ) {
-            subtitleListSelectedIndex = -1;
-        }
+        const focusIdx = getListFocusIndex();
+        const playIdx = activeSubtitleIndex;
 
         const items = list.querySelectorAll('.sub-list-item');
         items.forEach((el) => {
             const idx = parseInt(el.dataset.index, 10);
-            el.classList.toggle('active', idx === activeSubtitleIndex);
+            el.classList.toggle('active', idx === focusIdx);
+            el.classList.toggle('playing', idx === playIdx);
             el.classList.toggle('selected', idx === subtitleListSelectedIndex);
         });
 
-        // 未选中：当前播放句居中，与播放器同步
-        if (subtitleListSelectedIndex < 0 && activeSubtitleIndex >= 0) {
-            scrollSubtitleListToIndex(activeSubtitleIndex, false);
+        // 仅「跟随中」才自动滚动；暂停后列表位置与绿色焦点都冻结
+        if (subtitleListFollowEnabled && focusIdx >= 0) {
+            scrollSubtitleListToIndex(focusIdx, false);
         }
     }
 
@@ -2058,6 +2258,9 @@
         // 要让「当前显示时间」落在字幕 start，需要 currentTime = start - offset
         const target = Math.max(0, (Number(sub.start) || 0) - (Number(subtitleOffset) || 0));
         subtitleListSelectedIndex = index;
+        subtitleListFrozenIndex = index;
+        subtitleListFollowEnabled = false;
+        updateListFollowBtn();
         activeSubtitleIndex = index;
 
         seekVideoToTime(target);
@@ -2071,7 +2274,7 @@
         }
 
         const preview = String(sub.text || '').replace(/\s+/g, ' ').trim().slice(0, 36);
-        toast(`跳转 ${formatSubTime(sub.start)}${preview ? ' · ' + preview : ''}`);
+        toast(`跳转 ${formatSubTime(sub.start)}${preview ? ' · ' + preview : ''} · 已暂停跟随`);
         showStatus('subtitle-status', `已跳转到第 ${index + 1} 条 · ${formatSubTime(sub.start)}`, 'success');
     }
 
